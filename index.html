@@ -46,7 +46,6 @@
 
     const MONTHS = ["آذر", "دی", "بهمن", "اسفند"];
 
-    // پاکسازی هرگونه پارامتر یا هشتگ در URL تا اطلاعات ورود هرگز در لینک نباشد
     function sanitizeUrlWithoutCredentials() {
       try {
         if (window.location.search || window.location.hash) {
@@ -68,7 +67,8 @@
       tuitionRates: {
         regular: 150000,
         sibling: 110000,
-        covered: 70000
+        covered: 70000,
+        bothSiblingAndCovered: 120000
       },
       classes: [
         { id: "cls-1", name: "روخوانی و روان‌خوانی پایه‌های اول تا سوم", teacher: "استاد حیدری", schedule: "شنبه‌ها و سه‌شنبه‌ها - عصر" },
@@ -84,7 +84,7 @@
           classId: "cls-1",
           isSibling: true,
           isCovered: false,
-          monthlyPayments: { "آذر": 110000, "دی": 110000, "بهمن": 50000, "اسفند": 0 },
+          monthlyPayments: { "آذر": 110000, "دی": 0, "بهمن": 0, "اسفند": 0 },
           walletManualCredit: 0,
           stars: 14,
           tasks: [
@@ -94,7 +94,7 @@
           notes: [
             { id: "n-1", text: "حضور منظم و مشارکت خوب در کلاس", type: "educational", date: "۱۴۰۵/۰۹/۱۰" }
           ],
-          attendance: { "آذر": 8, "دی": 7, "بهمن": 4, "اسفند": 0 },
+          attendance: { "آذر": 8, "دی": 0, "بهمن": 0, "اسفند": 0 },
           status: "active",
           withdrawalInfo: null
         },
@@ -107,14 +107,14 @@
           classId: "cls-2",
           isSibling: true,
           isCovered: true,
-          monthlyPayments: { "آذر": 90000, "دی": 70000, "بهمن": 70000, "اسفند": 0 },
+          monthlyPayments: { "آذر": 120000, "دی": 0, "بهمن": 0, "اسفند": 0 },
           walletManualCredit: 15000,
           stars: 18,
           tasks: [
             { id: "t-3", title: "حفظ ۵ آیه اول سوره عادیات", done: true, timestamp: "۱۴۰۵/۰۹/۱۴ - ۱۸:۰۰" }
           ],
           notes: [],
-          attendance: { "آذر": 8, "دی": 8, "بهمن": 4, "اسفند": 0 },
+          attendance: { "آذر": 8, "دی": 0, "بهمن": 0, "اسفند": 0 },
           status: "active",
           withdrawalInfo: null
         },
@@ -132,7 +132,7 @@
           stars: 11,
           tasks: [],
           notes: [],
-          attendance: { "آذر": 6, "دی": 5, "بهمن": 2, "اسفند": 0 },
+          attendance: { "آذر": 6, "دی": 0, "بهمن": 0, "اسفند": 0 },
           status: "active",
           withdrawalInfo: null
         }
@@ -140,10 +140,12 @@
       withdrawals: []
     };
 
-    // محاسبه شهریه ماهانه یک قرآن‌آموز:
-    // اگر هم‌زمان «تحت پوشش» و «خواهر/برادر» انتخاب شده باشد، شهریه «تحت پوشش» مبنای محاسبه است.
+    // اگر هر دو گزینه «تحت پوشش» و «خواهر/برادر» انتخاب شوند، ملاک محاسبه 120 هزار تومان است.
     function getEffectiveMonthlyTuition(student, rates) {
       if (!student) return Number(rates?.regular || 0);
+      if (student.isCovered && student.isSibling) {
+        return Number(rates?.bothSiblingAndCovered ?? 120000);
+      }
       if (student.isCovered) return Number(rates?.covered ?? rates?.regular ?? 0);
       if (student.isSibling) return Number(rates?.sibling ?? rates?.regular ?? 0);
       return Number(rates?.regular ?? 0);
@@ -156,15 +158,46 @@
       return labels.length > 0 ? labels.join(" + ") : "عادی";
     }
 
-    // محاسبه زنجیره‌ای ماه‌های آذر -> دی -> بهمن -> اسفند
+    // تشخیص آخرین ماه فعال/پرداخت‌شده تا ماه‌های آینده که هنوز نیامده‌اند وارد بدهی نشوند
+    function getLastActiveMonthIndex(student) {
+      let lastIdx = 0; // پیش‌فرض حداقل ماه اول (آذر)
+      MONTHS.forEach((m, idx) => {
+        const paid = Number(student.monthlyPayments?.[m] || 0);
+        const att = Number(student.attendance?.[m] || 0);
+        if (paid > 0 || att > 0) {
+          lastIdx = idx;
+        }
+      });
+      return lastIdx;
+    }
+
+    // محاسبه بدهی زنجیره‌ای فقط تا آخرین ماه فعال/پرداخت‌شده
     function calculateChainLedger(student, rates) {
       const tuition = getEffectiveMonthlyTuition(student, rates);
+      const lastActiveIdx = getLastActiveMonthIndex(student);
       let carryover = 0;
-      const rows = MONTHS.map((month) => {
+
+      const rows = MONTHS.map((month, idx) => {
         const paid = Number(student.monthlyPayments?.[month] || 0);
+        const isReached = idx <= lastActiveIdx || paid > 0;
+
+        if (!isReached) {
+          return {
+            month,
+            tuition,
+            paid,
+            openingBalance: carryover,
+            closingBalance: carryover,
+            debt: 0,
+            credit: 0,
+            isUpcoming: true
+          };
+        }
+
         const totalDue = tuition + (carryover < 0 ? Math.abs(carryover) : 0);
         const netBeforeCarry = paid - totalDue + (carryover > 0 ? carryover : 0);
         const nextCarryover = netBeforeCarry;
+
         const row = {
           month,
           tuition,
@@ -172,18 +205,22 @@
           openingBalance: carryover,
           closingBalance: nextCarryover,
           debt: nextCarryover < 0 ? Math.abs(nextCarryover) : 0,
-          credit: nextCarryover > 0 ? nextCarryover : 0
+          credit: nextCarryover > 0 ? nextCarryover : 0,
+          isUpcoming: false
         };
         carryover = nextCarryover;
         return row;
       });
-      const finalBalance = rows[rows.length - 1]?.closingBalance || 0;
+
+      const activeRow = rows[lastActiveIdx] || rows[0];
+      const currentBalance = activeRow?.closingBalance || 0;
+
       return {
         tuition,
         rows,
-        finalBalance,
-        totalDebt: finalBalance < 0 ? Math.abs(finalBalance) : 0,
-        totalCredit: finalBalance > 0 ? finalBalance : 0
+        finalBalance: currentBalance,
+        totalDebt: currentBalance < 0 ? Math.abs(currentBalance) : 0,
+        totalCredit: currentBalance > 0 ? currentBalance : 0
       };
     }
 
@@ -637,7 +674,7 @@
                               ? "bg-rose-50 border-rose-200 text-rose-700"
                               : "bg-emerald-50 border-emerald-200 text-emerald-700"
                           }`}>
-                            {ledger.totalDebt > 0 ? `بدهی نهایی: ${formatMoney(ledger.totalDebt)}` : `بستانکاری/تسویه: ${formatMoney(ledger.totalCredit)}`}
+                            {ledger.totalDebt > 0 ? `بدهی جاری: ${formatMoney(ledger.totalDebt)}` : `بستانکاری/تسویه: ${formatMoney(ledger.totalCredit)}`}
                           </span>
                         </div>
                       </div>
@@ -655,12 +692,14 @@
                           </thead>
                           <tbody className="divide-y divide-emerald-50">
                             {ledger.rows.map((r) => (
-                              <tr key={r.month}>
-                                <td className="p-2.5 font-bold">{r.month}</td>
+                              <tr key={r.month} className={r.isUpcoming ? "text-slate-400" : ""}>
+                                <td className="p-2.5 font-bold">
+                                  {r.month} {r.isUpcoming ? "(در انتظار)" : ""}
+                                </td>
                                 <td className="p-2.5">{formatMoney(r.tuition)}</td>
                                 <td className="p-2.5 text-emerald-700 font-semibold">{formatMoney(r.paid)}</td>
-                                <td className="p-2.5">{formatMoney(r.closingBalance)}</td>
-                                <td className="p-2.5 text-rose-700 font-semibold">{formatMoney(r.debt)}</td>
+                                <td className="p-2.5">{r.isUpcoming ? "—" : formatMoney(r.closingBalance)}</td>
+                                <td className="p-2.5 text-rose-700 font-semibold">{r.isUpcoming ? "—" : formatMoney(r.debt)}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -763,7 +802,7 @@
                 <div className="text-lg font-extrabold text-emerald-700 mt-1">{formatMoney(summaryStats.totalCollected)}</div>
               </div>
               <div className="bg-white rounded-2xl p-4 border border-emerald-100 shadow-sm">
-                <div className="text-xs text-slate-500">مجموع بدهی باقیمانده</div>
+                <div className="text-xs text-slate-500">بدهی جاری (تا ماه‌های فعال)</div>
                 <div className="text-lg font-extrabold text-rose-700 mt-1">{formatMoney(summaryStats.totalDebt)}</div>
               </div>
               <div className="bg-white rounded-2xl p-4 border border-emerald-100 shadow-sm">
@@ -771,7 +810,7 @@
                 <div className="text-xl font-extrabold text-amber-600 mt-1">{summaryStats.totalStars} ⭐</div>
               </div>
               <div className="bg-white rounded-2xl p-4 border border-emerald-100 shadow-sm col-span-2 lg:col-span-1">
-                <div className="text-xs text-slate-500">هم‌زمان تحت پوشش + خواهر/برادر</div>
+                <div className="text-xs text-slate-500">تحت پوشش + خواهر/برادر (۱۲۰ تومن)</div>
                 <div className="text-xl font-extrabold text-teal-800 mt-1">{summaryStats.bothCount} نفر</div>
               </div>
             </div>
@@ -837,7 +876,7 @@
 
                   <div className="bg-emerald-50/80 border border-emerald-200 rounded-2xl p-3.5 space-y-2.5">
                     <div className="text-xs font-extrabold text-emerald-950">
-                      وضعیت‌های حمایتی و خانوادگی (امکان انتخاب هر دو هم‌زمان)
+                      وضعیت‌های حمایتی و خانوادگی (امکان انتخاب هر دو باهم)
                     </div>
                     <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
                       <input
@@ -846,7 +885,7 @@
                         onChange={(e) => setNewStudent({ ...newStudent, isCovered: e.target.checked })}
                         className="w-4 h-4 accent-emerald-700 rounded"
                       />
-                      <span>تحت پوشش (مبنای محاسبه: {formatMoney(state.tuitionRates.covered)})</span>
+                      <span>تحت پوشش ({formatMoney(state.tuitionRates.covered)})</span>
                     </label>
                     <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
                       <input
@@ -855,14 +894,14 @@
                         onChange={(e) => setNewStudent({ ...newStudent, isSibling: e.target.checked })}
                         className="w-4 h-4 accent-amber-600 rounded"
                       />
-                      <span>خواهر / برادر (شهریه خواهر/برادر: {formatMoney(state.tuitionRates.sibling)})</span>
+                      <span>خواهر / برادر ({formatMoney(state.tuitionRates.sibling)})</span>
                     </label>
                     <div className="text-[11px] text-emerald-800 pt-1 border-t border-emerald-200/70">
-                      شهریه اعمال‌شده برای این ثبت‌نام:{" "}
-                      <strong>
-                        {formatMoney(getEffectiveMonthlyTuition(newStudent, state.tuitionRates))}
-                      </strong>
-                      {newStudent.isCovered && newStudent.isSibling ? " (اولویت محاسبه با نرخ تحت پوشش)" : ""}
+                      شهریه ملاک محاسبه:{" "}
+                      <strong>{formatMoney(getEffectiveMonthlyTuition(newStudent, state.tuitionRates))}</strong>
+                      {newStudent.isCovered && newStudent.isSibling
+                        ? ` (ترکیب تحت پوشش + خواهر/برادر: ${formatMoney(state.tuitionRates.bothSiblingAndCovered)})`
+                        : ""}
                     </div>
                   </div>
 
@@ -886,7 +925,7 @@
                           <th className="p-2.5">کد خانواده</th>
                           <th className="p-2.5">تحت پوشش</th>
                           <th className="p-2.5">خواهر/برادر</th>
-                          <th className="p-2.5">شهریه مبنا</th>
+                          <th className="p-2.5">شهریه ملاک</th>
                           <th className="p-2.5 rounded-l-xl">وضعیت پرونده</th>
                         </tr>
                       </thead>
@@ -954,11 +993,11 @@
                 <div className="flex flex-wrap items-center justify-between gap-4 border-b border-emerald-50 pb-4">
                   <div>
                     <h2 className="text-base font-extrabold text-emerald-950">
-                      کارنامه مالی زنجیره‌ای (آذر تا اسفند) و کیف پول
+                      کارنامه مالی زنجیره‌ای (محاسبه فقط تا ماه‌های فعال) و کیف پول
                     </h2>
                     <p className="text-xs text-slate-500 mt-1">
                       قرآن‌آموز: <strong>{currentStudent.fullName}</strong> | وضعیت:{" "}
-                      <strong className="text-emerald-700">{getStatusBadgeLabel(currentStudent)}</strong> | نرخ مبنای ماهانه:{" "}
+                      <strong className="text-emerald-700">{getStatusBadgeLabel(currentStudent)}</strong> | نرخ ملاک ماهانه:{" "}
                       <strong className="text-amber-700">
                         {formatMoney(getEffectiveMonthlyTuition(currentStudent, state.tuitionRates))}
                       </strong>
@@ -1017,7 +1056,7 @@
                           <thead>
                             <tr className="bg-emerald-50 text-emerald-950">
                               <th className="p-3 rounded-r-xl">ماه</th>
-                              <th className="p-3">شهریه مبنا</th>
+                              <th className="p-3">شهریه ملاک</th>
                               <th className="p-3">مبلغ پرداختی (تومان)</th>
                               <th className="p-3">مانده انتقالی ماه</th>
                               <th className="p-3 rounded-l-xl">بدهی ماه</th>
@@ -1025,8 +1064,10 @@
                           </thead>
                           <tbody className="divide-y divide-emerald-50">
                             {ledger.rows.map((r) => (
-                              <tr key={r.month}>
-                                <td className="p-3 font-bold">{r.month}</td>
+                              <tr key={r.month} className={r.isUpcoming ? "bg-slate-50/60 text-slate-400" : ""}>
+                                <td className="p-3 font-bold">
+                                  {r.month} {r.isUpcoming ? "(هنوز ثبت نشده)" : ""}
+                                </td>
                                 <td className="p-3">{formatMoney(r.tuition)}</td>
                                 <td className="p-3">
                                   <input
@@ -1044,11 +1085,11 @@
                                         }
                                       }));
                                     }}
-                                    className="w-36 rounded-lg border border-emerald-200 px-2.5 py-1.5 text-xs font-bold"
+                                    className="w-36 rounded-lg border border-emerald-200 px-2.5 py-1.5 text-xs font-bold text-slate-800"
                                   />
                                 </td>
-                                <td className="p-3 font-semibold">{formatMoney(r.closingBalance)}</td>
-                                <td className="p-3 text-rose-700 font-bold">{formatMoney(r.debt)}</td>
+                                <td className="p-3 font-semibold">{r.isUpcoming ? "—" : formatMoney(r.closingBalance)}</td>
+                                <td className="p-3 text-rose-700 font-bold">{r.isUpcoming ? "—" : formatMoney(r.debt)}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -1057,7 +1098,7 @@
 
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
                         <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200">
-                          <div className="text-xs text-emerald-900">بدهی زنجیره‌ای پایانی</div>
+                          <div className="text-xs text-emerald-900">بدهی زنجیره‌ای جاری (تا آخرین ماه فعال)</div>
                           <div className="text-lg font-extrabold text-rose-700 mt-1">{formatMoney(ledger.totalDebt)}</div>
                         </div>
                         <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200">
@@ -1320,12 +1361,12 @@
             )}
 
             {activeTab === "settings" && (
-              <div className="bg-white rounded-3xl p-6 border border-emerald-100 shadow-sm space-y-5 max-w-2xl">
+              <div className="bg-white rounded-3xl p-6 border border-emerald-100 shadow-sm space-y-5 max-w-3xl">
                 <h2 className="text-base font-extrabold text-emerald-950 border-b border-emerald-50 pb-3">
                   تنظیمات شهریه، نام مرکز و امنیت ورود
                 </h2>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">شهریه عادی ماهانه</label>
                     <input
@@ -1366,6 +1407,21 @@
                         setState((prev) => ({
                           ...prev,
                           tuitionRates: { ...prev.tuitionRates, covered: Number(e.target.value || 0) }
+                        }))
+                      }
+                      className="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">تحت پوشش + خواهر/برادر</label>
+                    <input
+                      type="number"
+                      step="1000"
+                      value={state.tuitionRates.bothSiblingAndCovered}
+                      onChange={(e) =>
+                        setState((prev) => ({
+                          ...prev,
+                          tuitionRates: { ...prev.tuitionRates, bothSiblingAndCovered: Number(e.target.value || 0) }
                         }))
                       }
                       className="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm font-bold"
