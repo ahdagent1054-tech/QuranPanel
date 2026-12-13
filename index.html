@@ -1,4 +1,1388 @@
-adminUser: { ...prev.adminUser, username: e.target.value }
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>سامانه مدیریت خانه قرآن باقیات الصالحات روستای امامیه فندرسک</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    * {
+      font-family: 'Vazirmatn', system-ui, -apple-system, sans-serif;
+    }
+    body {
+      background:
+        radial-gradient(circle at top right, rgba(16, 185, 129, 0.12), transparent 36%),
+        radial-gradient(circle at bottom left, rgba(217, 119, 6, 0.10), transparent 38%),
+        #f5f7f4;
+      color: #132a22;
+    }
+    .quran-pattern {
+      background-image: radial-gradient(rgba(16, 185, 129, 0.08) 1px, transparent 1px);
+      background-size: 18px 18px;
+    }
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #fff !important; }
+    }
+  </style>
+</head>
+<body class="quran-pattern min-h-screen">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    const APPS_SCRIPT_URL =
+      "https://script.google.com/macros/s/AKfycbyetXBByERuUMCN_ZntIY8Q3VVJqI18hxgfOeb_vj6Vcf1WBX-gftsS3H9nAfJzd8cu/exec";
+
+    const LOCAL_STATE_KEY = "baqiyat_salihat_imamiyeh_state_v1";
+    const SESSION_STORAGE_KEY = "baqiyat_salihat_session_v1";
+
+    const MONTHS = ["آذر", "دی", "بهمن", "اسفند"];
+
+    // پاکسازی هرگونه پارامتر یا هشتگ در URL تا اطلاعات ورود هرگز در لینک نباشد
+    function sanitizeUrlWithoutCredentials() {
+      try {
+        if (window.location.search || window.location.hash) {
+          const cleanUrl = window.location.pathname;
+          window.history.replaceState({}, document.title, cleanUrl);
+        }
+      } catch (_) {}
+    }
+
+    sanitizeUrlWithoutCredentials();
+
+    const INITIAL_STATE = {
+      orgName: "خانه قرآن باقیات الصالحات روستای امامیه فندرسک",
+      managerName: "حسین زارع بیدکی",
+      adminUser: {
+        username: "admin",
+        password: "123"
+      },
+      tuitionRates: {
+        regular: 150000,
+        sibling: 110000,
+        covered: 70000
+      },
+      classes: [
+        { id: "cls-1", name: "روخوانی و روان‌خوانی پایه‌های اول تا سوم", teacher: "استاد حیدری", schedule: "شنبه‌ها و سه‌شنبه‌ها - عصر" },
+        { id: "cls-2", name: "تجوید و حفظ جزء ۳۰", teacher: "استاد کاظمی", schedule: "یکشنبه‌ها و چهارشنبه‌ها - عصر" }
+      ],
+      students: [
+        {
+          id: "std-101",
+          fullName: "فاطمه حسینی",
+          familyCode: "1001",
+          parentName: "رضا حسینی",
+          phone: "09110001111",
+          classId: "cls-1",
+          isSibling: true,
+          isCovered: false,
+          monthlyPayments: { "آذر": 110000, "دی": 110000, "بهمن": 50000, "اسفند": 0 },
+          walletManualCredit: 0,
+          stars: 14,
+          tasks: [
+            { id: "t-1", title: "مرور سوره نبأ و نازعات", done: true, timestamp: "۱۴۰۵/۰۹/۱۲ - ۱۶:۳۰" },
+            { id: "t-2", title: "تمرین روان‌خوانی صفحه ۱۰", done: false, timestamp: "۱۴۰۵/۰۹/۱۵ - ۱۷:۰۰" }
+          ],
+          notes: [
+            { id: "n-1", text: "حضور منظم و مشارکت خوب در کلاس", type: "educational", date: "۱۴۰۵/۰۹/۱۰" }
+          ],
+          attendance: { "آذر": 8, "دی": 7, "بهمن": 4, "اسفند": 0 },
+          status: "active",
+          withdrawalInfo: null
+        },
+        {
+          id: "std-102",
+          fullName: "علی حسینی",
+          familyCode: "1001",
+          parentName: "رضا حسینی",
+          phone: "09110001111",
+          classId: "cls-2",
+          isSibling: true,
+          isCovered: true,
+          monthlyPayments: { "آذر": 90000, "دی": 70000, "بهمن": 70000, "اسفند": 0 },
+          walletManualCredit: 15000,
+          stars: 18,
+          tasks: [
+            { id: "t-3", title: "حفظ ۵ آیه اول سوره عادیات", done: true, timestamp: "۱۴۰۵/۰۹/۱۴ - ۱۸:۰۰" }
+          ],
+          notes: [],
+          attendance: { "آذر": 8, "دی": 8, "بهمن": 4, "اسفند": 0 },
+          status: "active",
+          withdrawalInfo: null
+        },
+        {
+          id: "std-103",
+          fullName: "زینب مرادی",
+          familyCode: "1002",
+          parentName: "محسن مرادی",
+          phone: "09110002222",
+          classId: "cls-1",
+          isSibling: false,
+          isCovered: true,
+          monthlyPayments: { "آذر": 70000, "دی": 0, "بهمن": 0, "اسفند": 0 },
+          walletManualCredit: 0,
+          stars: 11,
+          tasks: [],
+          notes: [],
+          attendance: { "آذر": 6, "دی": 5, "بهمن": 2, "اسفند": 0 },
+          status: "active",
+          withdrawalInfo: null
+        }
+      ],
+      withdrawals: []
+    };
+
+    // محاسبه شهریه ماهانه یک قرآن‌آموز:
+    // اگر هم‌زمان «تحت پوشش» و «خواهر/برادر» انتخاب شده باشد، شهریه «تحت پوشش» مبنای محاسبه است.
+    function getEffectiveMonthlyTuition(student, rates) {
+      if (!student) return Number(rates?.regular || 0);
+      if (student.isCovered) return Number(rates?.covered ?? rates?.regular ?? 0);
+      if (student.isSibling) return Number(rates?.sibling ?? rates?.regular ?? 0);
+      return Number(rates?.regular ?? 0);
+    }
+
+    function getStatusBadgeLabel(student) {
+      const labels = [];
+      if (student.isCovered) labels.push("تحت پوشش");
+      if (student.isSibling) labels.push("خواهر/برادر");
+      return labels.length > 0 ? labels.join(" + ") : "عادی";
+    }
+
+    // محاسبه زنجیره‌ای ماه‌های آذر -> دی -> بهمن -> اسفند
+    function calculateChainLedger(student, rates) {
+      const tuition = getEffectiveMonthlyTuition(student, rates);
+      let carryover = 0;
+      const rows = MONTHS.map((month) => {
+        const paid = Number(student.monthlyPayments?.[month] || 0);
+        const totalDue = tuition + (carryover < 0 ? Math.abs(carryover) : 0);
+        const netBeforeCarry = paid - totalDue + (carryover > 0 ? carryover : 0);
+        const nextCarryover = netBeforeCarry;
+        const row = {
+          month,
+          tuition,
+          paid,
+          openingBalance: carryover,
+          closingBalance: nextCarryover,
+          debt: nextCarryover < 0 ? Math.abs(nextCarryover) : 0,
+          credit: nextCarryover > 0 ? nextCarryover : 0
+        };
+        carryover = nextCarryover;
+        return row;
+      });
+      const finalBalance = rows[rows.length - 1]?.closingBalance || 0;
+      return {
+        tuition,
+        rows,
+        finalBalance,
+        totalDebt: finalBalance < 0 ? Math.abs(finalBalance) : 0,
+        totalCredit: finalBalance > 0 ? finalBalance : 0
+      };
+    }
+
+    function formatMoney(amount) {
+      return Number(amount || 0).toLocaleString("fa-IR") + " تومان";
+    }
+
+    function normalizeState(raw) {
+      if (!raw || typeof raw !== "object") return INITIAL_STATE;
+      return {
+        ...INITIAL_STATE,
+        ...raw,
+        adminUser: {
+          ...INITIAL_STATE.adminUser,
+          ...(raw.adminUser || {})
+        },
+        tuitionRates: {
+          ...INITIAL_STATE.tuitionRates,
+          ...(raw.tuitionRates || {})
+        },
+        classes: Array.isArray(raw.classes) && raw.classes.length ? raw.classes : INITIAL_STATE.classes,
+        students: Array.isArray(raw.students) ? raw.students.map((s) => ({
+          ...s,
+          isSibling: Boolean(s.isSibling),
+          isCovered: Boolean(s.isCovered),
+          monthlyPayments: {
+            "آذر": Number(s.monthlyPayments?.["آذر"] || 0),
+            "دی": Number(s.monthlyPayments?.["دی"] || 0),
+            "بهمن": Number(s.monthlyPayments?.["بهمن"] || 0),
+            "اسفند": Number(s.monthlyPayments?.["اسفند"] || 0)
+          },
+          walletManualCredit: Number(s.walletManualCredit || 0),
+          stars: Number(s.stars || 0),
+          tasks: Array.isArray(s.tasks) ? s.tasks : [],
+          notes: Array.isArray(s.notes) ? s.notes : [],
+          attendance: {
+            "آذر": Number(s.attendance?.["آذر"] || 0),
+            "دی": Number(s.attendance?.["دی"] || 0),
+            "بهمن": Number(s.attendance?.["بهمن"] || 0),
+            "اسفند": Number(s.attendance?.["اسفند"] || 0)
+          }
+        })) : INITIAL_STATE.students,
+        withdrawals: Array.isArray(raw.withdrawals) ? raw.withdrawals : []
+      };
+    }
+
+    function App() {
+      const [state, setState] = useState(() => {
+        try {
+          const saved = localStorage.getItem(LOCAL_STATE_KEY);
+          if (saved) return normalizeState(JSON.parse(saved));
+        } catch (_) {}
+        return INITIAL_STATE;
+      });
+
+      const [session, setSession] = useState(() => {
+        try {
+          const rawSession = sessionStorage.getItem(SESSION_STORAGE_KEY);
+          if (!rawSession) return null;
+          const parsed = JSON.parse(rawSession);
+          if (parsed?.role === "admin") return { role: "admin" };
+          if (parsed?.role === "family" && parsed?.familyCode) {
+            return { role: "family", familyCode: String(parsed.familyCode) };
+          }
+          return null;
+        } catch (_) {
+          return null;
+        }
+      });
+
+      const [loginMode, setLoginMode] = useState("admin");
+      const [usernameInput, setUsernameInput] = useState("");
+      const [passwordInput, setPasswordInput] = useState("");
+      const [familyCodeInput, setFamilyCodeInput] = useState("");
+      const [familyPhoneInput, setFamilyPhoneInput] = useState("");
+      const [loginError, setLoginError] = useState("");
+
+      const [activeTab, setActiveTab] = useState("dashboard");
+      const [syncStatus, setSyncStatus] = useState("آماده");
+      const [lastSyncedAt, setLastSyncedAt] = useState("");
+      const isInitialMount = useRef(true);
+      const skipNextPush = useRef(false);
+
+      const [newStudent, setNewStudent] = useState({
+        fullName: "",
+        familyCode: "",
+        parentName: "",
+        phone: "",
+        classId: INITIAL_STATE.classes[0]?.id || "cls-1",
+        isSibling: false,
+        isCovered: false
+      });
+
+      const [selectedStudentId, setSelectedStudentId] = useState(INITIAL_STATE.students[0]?.id || "");
+      const [taskTitleInput, setTaskTitleInput] = useState("");
+      const [noteTextInput, setNoteTextInput] = useState("");
+      const [noteTypeInput, setNoteTypeInput] = useState("educational");
+      const [walletCreditInput, setWalletCreditInput] = useState("");
+      const [withdrawReason, setWithdrawReason] = useState("");
+
+      useEffect(() => {
+        sanitizeUrlWithoutCredentials();
+        try {
+          localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(state));
+        } catch (_) {}
+      }, [state]);
+
+      useEffect(() => {
+        if (isInitialMount.current) {
+          isInitialMount.current = false;
+          pullFromSheet();
+          return;
+        }
+        if (skipNextPush.current) {
+          skipNextPush.current = false;
+          return;
+        }
+        const timer = setTimeout(() => {
+          pushToSheet(state);
+        }, 700);
+        return () => clearTimeout(timer);
+      }, [state]);
+
+      async function pullFromSheet() {
+        if (!APPS_SCRIPT_URL) return;
+        setSyncStatus("در حال دریافت از شیت...");
+        try {
+          const res = await fetch(APPS_SCRIPT_URL, { method: "GET" });
+          const data = await res.json();
+          if (data?.ok && data.state) {
+            skipNextPush.current = true;
+            const normalized = normalizeState(data.state);
+            setState(normalized);
+            setSyncStatus("همگام‌سازی شد");
+            setLastSyncedAt(new Date().toLocaleTimeString("fa-IR"));
+          } else {
+            setSyncStatus("شیت آماده ثبت");
+          }
+        } catch (_) {
+          setSyncStatus("حالت آفلاین / کش محلی");
+        }
+      }
+
+      async function pushToSheet(nextState) {
+        if (!APPS_SCRIPT_URL) return;
+        setSyncStatus("در حال ذخیره در شیت...");
+        try {
+          await fetch(APPS_SCRIPT_URL, {
+            method: "POST",
+            mode: "no-cors",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify({ state: nextState })
+          });
+          setSyncStatus("ذخیره شد");
+          setLastSyncedAt(new Date().toLocaleTimeString("fa-IR"));
+        } catch (_) {
+          setSyncStatus("خطا در ارسال به شیت");
+        }
+      }
+
+      function handleAdminLogin(e) {
+        e.preventDefault();
+        setLoginError("");
+        const u = usernameInput.trim();
+        const p = passwordInput;
+        if (u === state.adminUser.username && p === state.adminUser.password) {
+          const nextSession = { role: "admin" };
+          setSession(nextSession);
+          sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(nextSession));
+          setUsernameInput("");
+          setPasswordInput("");
+          sanitizeUrlWithoutCredentials();
+        } else {
+          setLoginError("نام کاربری یا رمز عبور صحیح نیست.");
+        }
+      }
+
+      function handleFamilyLogin(e) {
+        e.preventDefault();
+        setLoginError("");
+        const code = familyCodeInput.trim();
+        const phone = familyPhoneInput.trim();
+        const matched = state.students.find(
+          (s) => String(s.familyCode).trim() === code && String(s.phone).trim() === phone
+        );
+        if (matched) {
+          const nextSession = { role: "family", familyCode: code };
+          setSession(nextSession);
+          sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(nextSession));
+          setFamilyCodeInput("");
+          setFamilyPhoneInput("");
+          sanitizeUrlWithoutCredentials();
+        } else {
+          setLoginError("کد خانواده یا شماره تماس همراه مطابقت ندارد.");
+        }
+      }
+
+      function handleLogout() {
+        setSession(null);
+        setUsernameInput("");
+        setPasswordInput("");
+        setFamilyCodeInput("");
+        setFamilyPhoneInput("");
+        setLoginError("");
+        try {
+          sessionStorage.removeItem(SESSION_STORAGE_KEY);
+          sessionStorage.clear();
+        } catch (_) {}
+        sanitizeUrlWithoutCredentials();
+      }
+
+      function handleAddStudent(e) {
+        e.preventDefault();
+        if (!newStudent.fullName.trim() || !newStudent.familyCode.trim()) return;
+        const created = {
+          id: "std-" + Date.now(),
+          fullName: newStudent.fullName.trim(),
+          familyCode: newStudent.familyCode.trim(),
+          parentName: newStudent.parentName.trim(),
+          phone: newStudent.phone.trim(),
+          classId: newStudent.classId,
+          isSibling: Boolean(newStudent.isSibling),
+          isCovered: Boolean(newStudent.isCovered),
+          monthlyPayments: { "آذر": 0, "دی": 0, "بهمن": 0, "اسفند": 0 },
+          walletManualCredit: 0,
+          stars: 0,
+          tasks: [],
+          notes: [],
+          attendance: { "آذر": 0, "دی": 0, "بهمن": 0, "اسفند": 0 },
+          status: "active",
+          withdrawalInfo: null
+        };
+        setState((prev) => ({
+          ...prev,
+          students: [...prev.students, created]
+        }));
+        setSelectedStudentId(created.id);
+        setNewStudent({
+          fullName: "",
+          familyCode: newStudent.familyCode.trim(),
+          parentName: newStudent.parentName.trim(),
+          phone: newStudent.phone.trim(),
+          classId: newStudent.classId,
+          isSibling: false,
+          isCovered: false
+        });
+      }
+
+      function updateStudentField(studentId, updater) {
+        setState((prev) => ({
+          ...prev,
+          students: prev.students.map((s) => (s.id === studentId ? updater(s) : s))
+        }));
+      }
+
+      const activeStudents = useMemo(
+        () => state.students.filter((s) => s.status !== "withdrawn"),
+        [state.students]
+      );
+
+      const summaryStats = useMemo(() => {
+        let totalCollected = 0;
+        let totalDebt = 0;
+        let totalStars = 0;
+        let bothCount = 0;
+
+        activeStudents.forEach((s) => {
+          const ledger = calculateChainLedger(s, state.tuitionRates);
+          const paidSum = MONTHS.reduce((acc, m) => acc + Number(s.monthlyPayments?.[m] || 0), 0);
+          totalCollected += paidSum;
+          totalDebt += ledger.totalDebt;
+          totalStars += Number(s.stars || 0);
+          if (s.isCovered && s.isSibling) bothCount += 1;
+        });
+
+        return {
+          activeCount: activeStudents.length,
+          totalCollected,
+          totalDebt,
+          totalStars,
+          bothCount
+        };
+      }, [activeStudents, state.tuitionRates]);
+
+      const currentStudent = useMemo(
+        () => state.students.find((s) => s.id === selectedStudentId) || state.students[0] || null,
+        [state.students, selectedStudentId]
+      );
+
+      if (!session) {
+        return (
+          <div className="min-h-screen flex items-center justify-center p-4">
+            <div className="w-full max-w-md bg-white/95 backdrop-blur border border-emerald-200 rounded-3xl shadow-xl overflow-hidden">
+              <div className="bg-gradient-to-l from-emerald-800 via-emerald-700 to-teal-800 text-white p-6 text-center">
+                <div className="inline-block px-3 py-1 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 text-xs mb-2">
+                  بسم الله الرحمن الرحیم
+                </div>
+                <h1 className="text-lg font-extrabold leading-relaxed">{state.orgName}</h1>
+                <p className="text-xs text-emerald-100 mt-1">مدیریت: {state.managerName}</p>
+              </div>
+
+              <div className="p-6">
+                <div className="grid grid-cols-2 gap-2 bg-emerald-50 p-1 rounded-2xl mb-5 border border-emerald-100">
+                  <button
+                    type="button"
+                    onClick={() => { setLoginMode("admin"); setLoginError(""); }}
+                    className={`py-2 rounded-xl text-sm font-bold transition ${
+                      loginMode === "admin" ? "bg-emerald-700 text-white shadow" : "text-emerald-900"
+                    }`}
+                  >
+                    ورود مدیریت
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setLoginMode("family"); setLoginError(""); }}
+                    className={`py-2 rounded-xl text-sm font-bold transition ${
+                      loginMode === "family" ? "bg-emerald-700 text-white shadow" : "text-emerald-900"
+                    }`}
+                  >
+                    پرتال خانواده
+                  </button>
+                </div>
+
+                {loginError && (
+                  <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                    {loginError}
+                  </div>
+                )}
+
+                {loginMode === "admin" ? (
+                  <form onSubmit={handleAdminLogin} className="space-y-4">
+                    <div>
+                      <label className="block text-xs font-bold text-emerald-950 mb-1">نام کاربری</label>
+                      <input
+                        type="text"
+                        autoComplete="username"
+                        value={usernameInput}
+                        onChange={(e) => setUsernameInput(e.target.value)}
+                        className="w-full rounded-xl border border-emerald-200 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        placeholder="نام کاربری مدیر"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-emerald-950 mb-1">رمز عبور</label>
+                      <input
+                        type="password"
+                        autoComplete="current-password"
+                        value={passwordInput}
+                        onChange={(e) => setPasswordInput(e.target.value)}
+                        className="w-full rounded-xl border border-emerald-200 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        placeholder="رمز عبور"
+                        required
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="w-full py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-sm shadow transition"
+                    >
+                      ورود به پنل مدیریت
+                    </button>
+                  </form>
+                ) : (
+                  <form onSubmit={handleFamilyLogin} className="space-y-4">
+                    <div>
+                      <label className="block text-xs font-bold text-emerald-950 mb-1">کد خانواده</label>
+                      <input
+                        type="text"
+                        value={familyCodeInput}
+                        onChange={(e) => setFamilyCodeInput(e.target.value)}
+                        className="w-full rounded-xl border border-emerald-200 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        placeholder="مثال: 1001"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-emerald-950 mb-1">شماره تماس ثبت‌شده</label>
+                      <input
+                        type="text"
+                        value={familyPhoneInput}
+                        onChange={(e) => setFamilyPhoneInput(e.target.value)}
+                        className="w-full rounded-xl border border-emerald-200 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        placeholder="مثال: 09110001111"
+                        required
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="w-full py-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm shadow transition"
+                    >
+                      مشاهده کارنامه خانواده
+                    </button>
+                  </form>
+                )}
+
+                <p className="mt-4 text-[11px] text-center text-slate-500">
+                  اطلاعات ورود در آدرس صفحه ذخیره نمی‌شود و با خروج به‌طور کامل پاک می‌گردد.
+                </p>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      if (session.role === "family") {
+        const familyStudents = state.students.filter(
+          (s) => String(s.familyCode).trim() === String(session.familyCode).trim()
+        );
+        return (
+          <div className="min-h-screen pb-12">
+            <header className="bg-gradient-to-l from-emerald-800 to-teal-800 text-white shadow">
+              <div className="max-w-5xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="font-extrabold text-base sm:text-lg">{state.orgName}</h1>
+                  <p className="text-xs text-emerald-100">پرتال خانواده — کد خانواده: {session.familyCode}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition"
+                >
+                  خروج
+                </button>
+              </div>
+            </header>
+
+            <main className="max-w-5xl mx-auto px-4 mt-6 space-y-6">
+              {familyStudents.length === 0 ? (
+                <div className="bg-white rounded-2xl p-6 border border-emerald-100 text-center text-sm text-slate-600">
+                  پرونده‌ای برای این کد خانواده یافت نشد.
+                </div>
+              ) : (
+                familyStudents.map((st) => {
+                  const ledger = calculateChainLedger(st, state.tuitionRates);
+                  return (
+                    <div key={st.id} className="bg-white rounded-3xl p-6 border border-emerald-100 shadow-sm space-y-5">
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-emerald-50 pb-4">
+                        <div>
+                          <h2 className="text-lg font-extrabold text-emerald-950">{st.fullName}</h2>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            وضعیت: <span className="font-bold text-emerald-700">{getStatusBadgeLabel(st)}</span> |
+                            شهریه مبنای ماهانه: <span className="font-bold text-amber-700">{formatMoney(ledger.tuition)}</span>
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold">
+                            ستاره‌ها: {st.stars} ⭐
+                          </span>
+                          <span className={`px-3 py-1.5 rounded-xl text-xs font-bold border ${
+                            ledger.totalDebt > 0
+                              ? "bg-rose-50 border-rose-200 text-rose-700"
+                              : "bg-emerald-50 border-emerald-200 text-emerald-700"
+                          }`}>
+                            {ledger.totalDebt > 0 ? `بدهی نهایی: ${formatMoney(ledger.totalDebt)}` : `بستانکاری/تسویه: ${formatMoney(ledger.totalCredit)}`}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs text-right border-collapse">
+                          <thead>
+                            <tr className="bg-emerald-50 text-emerald-900">
+                              <th className="p-2.5 rounded-r-xl">ماه</th>
+                              <th className="p-2.5">شهریه مبنا</th>
+                              <th className="p-2.5">پرداخت‌شده</th>
+                              <th className="p-2.5">مانده انتقالی ماه</th>
+                              <th className="p-2.5 rounded-l-xl">بدهی ماه</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-emerald-50">
+                            {ledger.rows.map((r) => (
+                              <tr key={r.month}>
+                                <td className="p-2.5 font-bold">{r.month}</td>
+                                <td className="p-2.5">{formatMoney(r.tuition)}</td>
+                                <td className="p-2.5 text-emerald-700 font-semibold">{formatMoney(r.paid)}</td>
+                                <td className="p-2.5">{formatMoney(r.closingBalance)}</td>
+                                <td className="p-2.5 text-rose-700 font-semibold">{formatMoney(r.debt)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {st.tasks?.length > 0 && (
+                        <div>
+                          <h3 className="text-sm font-bold text-emerald-900 mb-2">تکالیف و فعالیت‌های آموزشی</h3>
+                          <ul className="space-y-1.5 text-xs">
+                            {st.tasks.map((t) => (
+                              <li key={t.id} className="flex items-center justify-between bg-slate-50 px-3 py-2 rounded-xl">
+                                <span>{t.done ? "✅ " : "⏳ "}{t.title}</span>
+                                <span className="text-slate-400">{t.timestamp}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </main>
+          </div>
+        );
+      }
+
+      return (
+        <div className="min-h-screen pb-14">
+          <header className="bg-gradient-to-l from-emerald-900 via-emerald-800 to-teal-800 text-white shadow-md no-print">
+            <div className="max-w-7xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="text-[11px] text-amber-300 font-semibold">سامانه جامع مدیریت آموزشی و مالی</div>
+                <h1 className="text-base sm:text-xl font-extrabold">{state.orgName}</h1>
+                <p className="text-xs text-emerald-100 mt-0.5">مدیر سامانه: {state.managerName}</p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-3 py-1.5 rounded-xl bg-white/10 text-xs">
+                  وضعیت شیت: <strong className="text-amber-300">{syncStatus}</strong>
+                  {lastSyncedAt ? ` (${lastSyncedAt})` : ""}
+                </span>
+                <button
+                  type="button"
+                  onClick={pullFromSheet}
+                  className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-xs font-bold transition"
+                >
+                  دریافت از شیت
+                </button>
+                <button
+                  type="button"
+                  onClick={() => pushToSheet(state)}
+                  className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-emerald-950 text-xs font-extrabold transition"
+                >
+                  ذخیره در شیت
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition"
+                >
+                  خروج
+                </button>
+              </div>
+            </div>
+
+            <nav className="max-w-7xl mx-auto px-4 flex gap-2 overflow-x-auto pb-3">
+              {[
+                { id: "dashboard", label: "داشبورد و ثبت‌نام" },
+                { id: "financial", label: "مالی زنجیره‌ای و کیف پول" },
+                { id: "educational", label: "آموزشی و ستاره‌ها" },
+                { id: "reports", label: "گزارش‌ها و انصراف" },
+                { id: "settings", label: "تنظیمات و شهریه‌ها" }
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition ${
+                    activeTab === tab.id
+                      ? "bg-amber-400 text-emerald-950 shadow"
+                      : "bg-white/10 text-emerald-50 hover:bg-white/20"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </nav>
+          </header>
+
+          <main className="max-w-7xl mx-auto px-4 mt-6 space-y-6">
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+              <div className="bg-white rounded-2xl p-4 border border-emerald-100 shadow-sm">
+                <div className="text-xs text-slate-500">قرآن‌آموزان فعال</div>
+                <div className="text-xl font-extrabold text-emerald-900 mt-1">{summaryStats.activeCount} نفر</div>
+              </div>
+              <div className="bg-white rounded-2xl p-4 border border-emerald-100 shadow-sm">
+                <div className="text-xs text-slate-500">مجموع دریافتی‌ها</div>
+                <div className="text-lg font-extrabold text-emerald-700 mt-1">{formatMoney(summaryStats.totalCollected)}</div>
+              </div>
+              <div className="bg-white rounded-2xl p-4 border border-emerald-100 shadow-sm">
+                <div className="text-xs text-slate-500">مجموع بدهی باقیمانده</div>
+                <div className="text-lg font-extrabold text-rose-700 mt-1">{formatMoney(summaryStats.totalDebt)}</div>
+              </div>
+              <div className="bg-white rounded-2xl p-4 border border-emerald-100 shadow-sm">
+                <div className="text-xs text-slate-500">مجموع ستاره‌ها</div>
+                <div className="text-xl font-extrabold text-amber-600 mt-1">{summaryStats.totalStars} ⭐</div>
+              </div>
+              <div className="bg-white rounded-2xl p-4 border border-emerald-100 shadow-sm col-span-2 lg:col-span-1">
+                <div className="text-xs text-slate-500">هم‌زمان تحت پوشش + خواهر/برادر</div>
+                <div className="text-xl font-extrabold text-teal-800 mt-1">{summaryStats.bothCount} نفر</div>
+              </div>
+            </div>
+
+            {activeTab === "dashboard" && (
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <form onSubmit={handleAddStudent} className="bg-white rounded-3xl p-5 border border-emerald-100 shadow-sm space-y-4">
+                  <h2 className="text-base font-extrabold text-emerald-950 border-b border-emerald-50 pb-3">
+                    ثبت قرآن‌آموز جدید
+                  </h2>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">نام و نام خانوادگی</label>
+                    <input
+                      type="text"
+                      value={newStudent.fullName}
+                      onChange={(e) => setNewStudent({ ...newStudent, fullName: e.target.value })}
+                      className="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm"
+                      required
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">کد خانواده</label>
+                      <input
+                        type="text"
+                        value={newStudent.familyCode}
+                        onChange={(e) => setNewStudent({ ...newStudent, familyCode: e.target.value })}
+                        className="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">شماره تماس</label>
+                      <input
+                        type="text"
+                        value={newStudent.phone}
+                        onChange={(e) => setNewStudent({ ...newStudent, phone: e.target.value })}
+                        className="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">نام ولی / سرپرست</label>
+                    <input
+                      type="text"
+                      value={newStudent.parentName}
+                      onChange={(e) => setNewStudent({ ...newStudent, parentName: e.target.value })}
+                      className="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">کلاس آموزشی</label>
+                    <select
+                      value={newStudent.classId}
+                      onChange={(e) => setNewStudent({ ...newStudent, classId: e.target.value })}
+                      className="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm bg-white"
+                    >
+                      {state.classes.map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="bg-emerald-50/80 border border-emerald-200 rounded-2xl p-3.5 space-y-2.5">
+                    <div className="text-xs font-extrabold text-emerald-950">
+                      وضعیت‌های حمایتی و خانوادگی (امکان انتخاب هر دو هم‌زمان)
+                    </div>
+                    <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newStudent.isCovered}
+                        onChange={(e) => setNewStudent({ ...newStudent, isCovered: e.target.checked })}
+                        className="w-4 h-4 accent-emerald-700 rounded"
+                      />
+                      <span>تحت پوشش (مبنای محاسبه: {formatMoney(state.tuitionRates.covered)})</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newStudent.isSibling}
+                        onChange={(e) => setNewStudent({ ...newStudent, isSibling: e.target.checked })}
+                        className="w-4 h-4 accent-amber-600 rounded"
+                      />
+                      <span>خواهر / برادر (شهریه خواهر/برادر: {formatMoney(state.tuitionRates.sibling)})</span>
+                    </label>
+                    <div className="text-[11px] text-emerald-800 pt-1 border-t border-emerald-200/70">
+                      شهریه اعمال‌شده برای این ثبت‌نام:{" "}
+                      <strong>
+                        {formatMoney(getEffectiveMonthlyTuition(newStudent, state.tuitionRates))}
+                      </strong>
+                      {newStudent.isCovered && newStudent.isSibling ? " (اولویت محاسبه با نرخ تحت پوشش)" : ""}
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="w-full py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-sm transition"
+                  >
+                    ثبت قرآن‌آموز
+                  </button>
+                </form>
+
+                <div className="lg:col-span-2 bg-white rounded-3xl p-5 border border-emerald-100 shadow-sm">
+                  <h2 className="text-base font-extrabold text-emerald-950 border-b border-emerald-50 pb-3 mb-4">
+                    فهرست قرآن‌آموزان و ویرایش سریع وضعیت
+                  </h2>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-right border-collapse">
+                      <thead>
+                        <tr className="bg-emerald-50 text-emerald-950">
+                          <th className="p-2.5 rounded-r-xl">نام قرآن‌آموز</th>
+                          <th className="p-2.5">کد خانواده</th>
+                          <th className="p-2.5">تحت پوشش</th>
+                          <th className="p-2.5">خواهر/برادر</th>
+                          <th className="p-2.5">شهریه مبنا</th>
+                          <th className="p-2.5 rounded-l-xl">وضعیت پرونده</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-emerald-50">
+                        {state.students.map((st) => {
+                          const effTuition = getEffectiveMonthlyTuition(st, state.tuitionRates);
+                          return (
+                            <tr key={st.id} className={st.status === "withdrawn" ? "opacity-60 bg-slate-50" : ""}>
+                              <td className="p-2.5 font-bold text-emerald-950">
+                                <button
+                                  type="button"
+                                  onClick={() => { setSelectedStudentId(st.id); setActiveTab("financial"); }}
+                                  className="hover:underline text-right"
+                                >
+                                  {st.fullName}
+                                </button>
+                              </td>
+                              <td className="p-2.5">{st.familyCode}</td>
+                              <td className="p-2.5">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(st.isCovered)}
+                                  onChange={(e) =>
+                                    updateStudentField(st.id, (prev) => ({
+                                      ...prev,
+                                      isCovered: e.target.checked
+                                    }))
+                                  }
+                                  className="w-4 h-4 accent-emerald-700 cursor-pointer"
+                                />
+                              </td>
+                              <td className="p-2.5">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(st.isSibling)}
+                                  onChange={(e) =>
+                                    updateStudentField(st.id, (prev) => ({
+                                      ...prev,
+                                      isSibling: e.target.checked
+                                    }))
+                                  }
+                                  className="w-4 h-4 accent-amber-600 cursor-pointer"
+                                />
+                              </td>
+                              <td className="p-2.5 font-bold text-amber-800">{formatMoney(effTuition)}</td>
+                              <td className="p-2.5">
+                                {st.status === "withdrawn" ? (
+                                  <span className="px-2 py-1 rounded-lg bg-rose-100 text-rose-700 font-bold">منصرف‌شده</span>
+                                ) : (
+                                  <span className="px-2 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-bold">فعال</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === "financial" && currentStudent && (
+              <div className="bg-white rounded-3xl p-6 border border-emerald-100 shadow-sm space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-4 border-b border-emerald-50 pb-4">
+                  <div>
+                    <h2 className="text-base font-extrabold text-emerald-950">
+                      کارنامه مالی زنجیره‌ای (آذر تا اسفند) و کیف پول
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-1">
+                      قرآن‌آموز: <strong>{currentStudent.fullName}</strong> | وضعیت:{" "}
+                      <strong className="text-emerald-700">{getStatusBadgeLabel(currentStudent)}</strong> | نرخ مبنای ماهانه:{" "}
+                      <strong className="text-amber-700">
+                        {formatMoney(getEffectiveMonthlyTuition(currentStudent, state.tuitionRates))}
+                      </strong>
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <select
+                      value={currentStudent.id}
+                      onChange={(e) => setSelectedStudentId(e.target.value)}
+                      className="rounded-xl border border-emerald-200 px-3 py-2 text-xs font-bold bg-white"
+                    >
+                      {state.students.map((s) => (
+                        <option key={s.id} value={s.id}>{s.fullName} (کد {s.familyCode})</option>
+                      ))}
+                    </select>
+
+                    <label className="flex items-center gap-1.5 text-xs font-bold bg-emerald-50 px-3 py-2 rounded-xl border border-emerald-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(currentStudent.isCovered)}
+                        onChange={(e) =>
+                          updateStudentField(currentStudent.id, (prev) => ({
+                            ...prev,
+                            isCovered: e.target.checked
+                          }))
+                        }
+                        className="accent-emerald-700"
+                      />
+                      <span>تحت پوشش</span>
+                    </label>
+
+                    <label className="flex items-center gap-1.5 text-xs font-bold bg-amber-50 px-3 py-2 rounded-xl border border-amber-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(currentStudent.isSibling)}
+                        onChange={(e) =>
+                          updateStudentField(currentStudent.id, (prev) => ({
+                            ...prev,
+                            isSibling: e.target.checked
+                          }))
+                        }
+                        className="accent-amber-600"
+                      />
+                      <span>خواهر/برادر</span>
+                    </label>
+                  </div>
+                </div>
+
+                {(() => {
+                  const ledger = calculateChainLedger(currentStudent, state.tuitionRates);
+                  return (
+                    <>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs text-right border-collapse">
+                          <thead>
+                            <tr className="bg-emerald-50 text-emerald-950">
+                              <th className="p-3 rounded-r-xl">ماه</th>
+                              <th className="p-3">شهریه مبنا</th>
+                              <th className="p-3">مبلغ پرداختی (تومان)</th>
+                              <th className="p-3">مانده انتقالی ماه</th>
+                              <th className="p-3 rounded-l-xl">بدهی ماه</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-emerald-50">
+                            {ledger.rows.map((r) => (
+                              <tr key={r.month}>
+                                <td className="p-3 font-bold">{r.month}</td>
+                                <td className="p-3">{formatMoney(r.tuition)}</td>
+                                <td className="p-3">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="1000"
+                                    value={currentStudent.monthlyPayments[r.month]}
+                                    onChange={(e) => {
+                                      const val = Number(e.target.value || 0);
+                                      updateStudentField(currentStudent.id, (prev) => ({
+                                        ...prev,
+                                        monthlyPayments: {
+                                          ...prev.monthlyPayments,
+                                          [r.month]: val
+                                        }
+                                      }));
+                                    }}
+                                    className="w-36 rounded-lg border border-emerald-200 px-2.5 py-1.5 text-xs font-bold"
+                                  />
+                                </td>
+                                <td className="p-3 font-semibold">{formatMoney(r.closingBalance)}</td>
+                                <td className="p-3 text-rose-700 font-bold">{formatMoney(r.debt)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
+                        <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200">
+                          <div className="text-xs text-emerald-900">بدهی زنجیره‌ای پایانی</div>
+                          <div className="text-lg font-extrabold text-rose-700 mt-1">{formatMoney(ledger.totalDebt)}</div>
+                        </div>
+                        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200">
+                          <div className="text-xs text-amber-900">اضافه پرداخت / اعتبار ماهانه</div>
+                          <div className="text-lg font-extrabold text-emerald-800 mt-1">{formatMoney(ledger.totalCredit)}</div>
+                        </div>
+                        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                          <div className="text-xs font-bold text-slate-800">
+                            اعتبار دستی کیف پول: {formatMoney(currentStudent.walletManualCredit)}
+                          </div>
+                          <div className="flex gap-2">
+                            <input
+                              type="number"
+                              step="1000"
+                              value={walletCreditInput}
+                              onChange={(e) => setWalletCreditInput(e.target.value)}
+                              placeholder="مبلغ (تومان)"
+                              className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const amt = Number(walletCreditInput || 0);
+                                if (!amt) return;
+                                updateStudentField(currentStudent.id, (prev) => ({
+                                  ...prev,
+                                  walletManualCredit: Number(prev.walletManualCredit || 0) + amt
+                                }));
+                                setWalletCreditInput("");
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-bold"
+                            >
+                              ثبت
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </>
+                  );
+                })()}
+              </div>
+            )}
+
+            {activeTab === "educational" && currentStudent && (
+              <div className="bg-white rounded-3xl p-6 border border-emerald-100 shadow-sm space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-emerald-50 pb-4">
+                  <div>
+                    <h2 className="text-base font-extrabold text-emerald-950">پایش آموزشی، ستاره‌ها و یادداشت‌ها</h2>
+                    <p className="text-xs text-slate-500">قرآن‌آموز: <strong>{currentStudent.fullName}</strong></p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={currentStudent.id}
+                      onChange={(e) => setSelectedStudentId(e.target.value)}
+                      className="rounded-xl border border-emerald-200 px-3 py-2 text-xs font-bold bg-white"
+                    >
+                      {state.students.map((s) => (
+                        <option key={s.id} value={s.id}>{s.fullName}</option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateStudentField(currentStudent.id, (prev) => ({
+                          ...prev,
+                          stars: Number(prev.stars || 0) + 1
+                        }))
+                      }
+                      className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold"
+                    >
+                      +۱ ستاره ({currentStudent.stars})
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <div className="space-y-3">
+                    <h3 className="text-sm font-bold text-emerald-900">تکالیف آموزشی</h3>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={taskTitleInput}
+                        onChange={(e) => setTaskTitleInput(e.target.value)}
+                        placeholder="عنوان تکلیف یا تمرین..."
+                        className="flex-1 rounded-xl border border-emerald-200 px-3 py-2 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!taskTitleInput.trim()) return;
+                          const nowStr = new Date().toLocaleString("fa-IR");
+                          updateStudentField(currentStudent.id, (prev) => ({
+                            ...prev,
+                            tasks: [
+                              { id: "tsk-" + Date.now(), title: taskTitleInput.trim(), done: false, timestamp: nowStr },
+                              ...(prev.tasks || [])
+                            ]
+                          }));
+                          setTaskTitleInput("");
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+                      >
+                        افزودن
+                      </button>
+                    </div>
+                    <ul className="space-y-2">
+                      {(currentStudent.tasks || []).map((t) => (
+                        <li key={t.id} className="flex items-center justify-between bg-slate-50 p-2.5 rounded-xl text-xs">
+                          <label className="flex items-center gap-2 cursor-pointer font-semibold">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(t.done)}
+                              onChange={() =>
+                                updateStudentField(currentStudent.id, (prev) => ({
+                                  ...prev,
+                                  tasks: prev.tasks.map((item) =>
+                                    item.id === t.id ? { ...item, done: !item.done } : item
+                                  )
+                                }))
+                              }
+                            />
+                            <span className={t.done ? "line-through text-slate-400" : ""}>{t.title}</span>
+                          </label>
+                          <span className="text-[11px] text-slate-400">{t.timestamp}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="space-y-3">
+                    <h3 className="text-sm font-bold text-emerald-900">یادداشت‌های آموزشی و انضباطی</h3>
+                    <div className="flex gap-2">
+                      <select
+                        value={noteTypeInput}
+                        onChange={(e) => setNoteTypeInput(e.target.value)}
+                        className="rounded-xl border border-emerald-200 px-2.5 py-2 text-xs bg-white"
+                      >
+                        <option value="educational">آموزشی</option>
+                        <option value="disciplinary">انضباطی</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={noteTextInput}
+                        onChange={(e) => setNoteTextInput(e.target.value)}
+                        placeholder="متن یادداشت..."
+                        className="flex-1 rounded-xl border border-emerald-200 px-3 py-2 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!noteTextInput.trim()) return;
+                          const dateStr = new Date().toLocaleDateString("fa-IR");
+                          updateStudentField(currentStudent.id, (prev) => ({
+                            ...prev,
+                            notes: [
+                              { id: "nt-" + Date.now(), text: noteTextInput.trim(), type: noteTypeInput, date: dateStr },
+                              ...(prev.notes || [])
+                            ]
+                          }));
+                          setNoteTextInput("");
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold"
+                      >
+                        ثبت
+                      </button>
+                    </div>
+                    <ul className="space-y-2">
+                      {(currentStudent.notes || []).map((n) => (
+                        <li key={n.id} className="bg-slate-50 p-2.5 rounded-xl text-xs flex items-center justify-between">
+                          <span>
+                            <strong className={n.type === "disciplinary" ? "text-rose-700" : "text-emerald-700"}>
+                              [{n.type === "disciplinary" ? "انضباطی" : "آموزشی"}]
+                            </strong>{" "}
+                            {n.text}
+                          </span>
+                          <span className="text-slate-400">{n.date}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === "reports" && currentStudent && (
+              <div className="bg-white rounded-3xl p-6 border border-emerald-100 shadow-sm space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-emerald-50 pb-4">
+                  <h2 className="text-base font-extrabold text-emerald-950">گزارش جامع و ثبت انصراف</h2>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="no-print px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+                  >
+                    چاپ گزارش
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 bg-rose-50/60 border border-rose-100 p-4 rounded-2xl">
+                  <select
+                    value={currentStudent.id}
+                    onChange={(e) => setSelectedStudentId(e.target.value)}
+                    className="rounded-xl border border-rose-200 px-3 py-2 text-xs font-bold bg-white"
+                  >
+                    {state.students.map((s) => (
+                      <option key={s.id} value={s.id}>{s.fullName}</option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={withdrawReason}
+                    onChange={(e) => setWithdrawReason(e.target.value)}
+                    placeholder="علت انصراف یا خروج از کلاس..."
+                    className="flex-1 min-w-[200px] rounded-xl border border-rose-200 px-3 py-2 text-xs bg-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const dateStr = new Date().toLocaleDateString("fa-IR");
+                      const reason = withdrawReason.trim() || "انصراف ثبت‌شده توسط مدیریت";
+                      updateStudentField(currentStudent.id, (prev) => ({
+                        ...prev,
+                        status: "withdrawn",
+                        withdrawalInfo: { date: dateStr, reason }
+                      }));
+                      setState((prev) => ({
+                        ...prev,
+                        withdrawals: [
+                          {
+                            id: "wdr-" + Date.now(),
+                            studentName: currentStudent.fullName,
+                            familyCode: currentStudent.familyCode,
+                            date: dateStr,
+                            reason
+                          },
+                          ...prev.withdrawals
+                        ]
+                      }));
+                      setWithdrawReason("");
+                    }}
+                    className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+                  >
+                    ثبت انصراف قرآن‌آموز
+                  </button>
+                </div>
+
+                {state.withdrawals.length > 0 && (
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-800 mb-2">سوابق انصراف</h3>
+                    <ul className="space-y-1.5 text-xs">
+                      {state.withdrawals.map((w) => (
+                        <li key={w.id} className="bg-slate-50 px-3 py-2 rounded-xl flex justify-between">
+                          <span><strong>{w.studentName}</strong> (کد {w.familyCode}) — {w.reason}</span>
+                          <span className="text-slate-500">{w.date}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === "settings" && (
+              <div className="bg-white rounded-3xl p-6 border border-emerald-100 shadow-sm space-y-5 max-w-2xl">
+                <h2 className="text-base font-extrabold text-emerald-950 border-b border-emerald-50 pb-3">
+                  تنظیمات شهریه، نام مرکز و امنیت ورود
+                </h2>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">شهریه عادی ماهانه</label>
+                    <input
+                      type="number"
+                      step="1000"
+                      value={state.tuitionRates.regular}
+                      onChange={(e) =>
+                        setState((prev) => ({
+                          ...prev,
+                          tuitionRates: { ...prev.tuitionRates, regular: Number(e.target.value || 0) }
+                        }))
+                      }
+                      className="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">شهریه خواهر/برادر</label>
+                    <input
+                      type="number"
+                      step="1000"
+                      value={state.tuitionRates.sibling}
+                      onChange={(e) =>
+                        setState((prev) => ({
+                          ...prev,
+                          tuitionRates: { ...prev.tuitionRates, sibling: Number(e.target.value || 0) }
+                        }))
+                      }
+                      className="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">شهریه تحت پوشش</label>
+                    <input
+                      type="number"
+                      step="1000"
+                      value={state.tuitionRates.covered}
+                      onChange={(e) =>
+                        setState((prev) => ({
+                          ...prev,
+                          tuitionRates: { ...prev.tuitionRates, covered: Number(e.target.value || 0) }
+                        }))
+                      }
+                      className="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm font-bold"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">نام کاربری مدیریت</label>
+                    <input
+                      type="text"
+                      value={state.adminUser.username}
+                      onChange={(e) =>
+                        setState((prev) => ({
+                          ...prev,
+                          adminUser: { ...prev.adminUser, username: e.target.value }
                         }))
                       }
                       className="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm"
