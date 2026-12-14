@@ -866,6 +866,8 @@
       try {
         localStorage.removeItem(STORAGE_KEY);
         localStorage.removeItem(BACKUPS_KEY);
+        localStorage.removeItem('baghiat_quran_pending_sync_v1');
+        localStorage.removeItem('baghiat_quran_revision_v1');
       } catch (e) {}
       return JSON.parse(JSON.stringify(INITIAL_STATE));
     }
@@ -2134,6 +2136,8 @@
 
       function handleResetState() {
         const fresh = performFullReset();
+        serverRevisionRef.current = 0;
+        markPendingSync(false);
         setState(fresh);
         setSnapshots([]);
         setLoginUsername('');
