@@ -135,6 +135,10 @@
       });
     }
 
+    function normalizePhone(phone) {
+      return String(phone || '').replace(/[^0-9۰-۹]/g, '').trim();
+    }
+
     function formatMoney(num) {
       const n = Number(num) || 0;
       const absStr = Math.abs(Math.round(n)).toLocaleString('en-US');
@@ -214,17 +218,18 @@
       });
     }
 
-    function generateUniqueFamilyPassword(existingStudents, fallbackSeed) {
+    function generateUniqueCode(existingStudents, fallbackSeed, fieldName) {
+      const key = fieldName || 'familyPassword';
       const used = new Set(
         (existingStudents || [])
           .map(function (s) {
-            return String(s.familyPassword || '').trim();
+            return String(s[key] || '').trim();
           })
           .filter(Boolean)
       );
       let candidate = '';
       let guard = 0;
-      while (guard < 200) {
+      while (guard < 300) {
         const rnd = Math.floor(100000 + Math.random() * 900000);
         candidate = String(rnd);
         if (!used.has(candidate)) {
@@ -233,6 +238,34 @@
         guard += 1;
       }
       return String(100000 + ((Number(fallbackSeed) || 1) % 899999));
+    }
+
+    function findFamilyMembers(student, allStudents) {
+      if (!student || !Array.isArray(allStudents)) return student ? [student] : [];
+      const targetPhone = normalizePhone(student.phone);
+      const targetCode = String(student.familyCode || '').trim();
+      const targetSibText = String(student.siblingInfo || '').trim();
+      const fullName = (student.firstName + ' ' + student.lastName).trim();
+
+      const matched = allStudents.filter(function (st) {
+        if (st.id === student.id) return true;
+        const stPhone = normalizePhone(st.phone);
+        const stCode = String(st.familyCode || '').trim();
+        if (targetPhone && stPhone && targetPhone === stPhone) return true;
+        if (targetCode && stCode && targetCode === stCode) return true;
+        const stSibText = String(st.siblingInfo || '').trim();
+        const stFullName = (st.firstName + ' ' + st.lastName).trim();
+        if (
+          (student.hasSibling || st.hasSibling) &&
+          ((targetSibText && stFullName && targetSibText.indexOf(stFullName) >= 0) ||
+            (stSibText && fullName && stSibText.indexOf(fullName) >= 0))
+        ) {
+          return true;
+        }
+        return false;
+      });
+
+      return matched.length > 0 ? matched : [student];
     }
 
     function getBaseTariff(student) {
@@ -421,6 +454,7 @@
       isLoggedIn: false,
       activePortalMode: 'admin',
       activeFamilyStudentId: 'st-1',
+      familyLoginType: 'individual',
       activeTab: 'admin',
       isRegFormOpen: false,
       statusFilter: 'active',
@@ -514,6 +548,7 @@
           withdrawMonth: '',
           withdrawReason: '',
           familyPassword: '482910',
+          familyCode: '112233',
           classStars: 12,
           extraStars: 5,
           payments: {
@@ -599,6 +634,7 @@
           withdrawMonth: '',
           withdrawReason: '',
           familyPassword: '739154',
+          familyCode: '223344',
           classStars: 6,
           extraStars: 2,
           payments: {
@@ -650,6 +686,7 @@
           withdrawMonth: '',
           withdrawReason: '',
           familyPassword: '916205',
+          familyCode: '334455',
           classStars: 15,
           extraStars: 7,
           payments: {
@@ -702,17 +739,36 @@
         return base;
       }
 
+      const phoneToFamilyCode = new Map();
+      parsed.students.forEach(function (st) {
+        const ph = normalizePhone(st.phone);
+        const fc = String(st.familyCode || '').trim();
+        if (ph && fc && !phoneToFamilyCode.has(ph)) {
+          phoneToFamilyCode.set(ph, fc);
+        }
+      });
+
       const seenPasswords = new Set();
       const normalizedStudents = parsed.students.map(function (st, idx) {
         let pass = String(st.familyPassword || '').trim();
         if (!pass || seenPasswords.has(pass)) {
-          pass = generateUniqueFamilyPassword(parsed.students, 100000 + idx * 7919);
+          pass = generateUniqueCode(parsed.students, 100000 + idx * 7919, 'familyPassword');
         }
         seenPasswords.add(pass);
+
+        const ph = normalizePhone(st.phone);
+        let famCode = String(st.familyCode || '').trim();
+        if (ph && phoneToFamilyCode.has(ph)) {
+          famCode = phoneToFamilyCode.get(ph);
+        } else if (!famCode) {
+          famCode = generateUniqueCode(parsed.students, 500000 + idx * 6133, 'familyCode');
+          if (ph) phoneToFamilyCode.set(ph, famCode);
+        }
 
         const curWallet = st.wallet || {};
         return Object.assign({}, st, {
           familyPassword: pass,
+          familyCode: famCode,
           wallet: {
             rewardNextMonth: Math.max(0, Number(curWallet.rewardNextMonth) || 0),
             rewardTargetMonth: curWallet.rewardTargetMonth || 'دی',
@@ -741,6 +797,7 @@
 
       return Object.assign({}, base, parsed, {
         isLoggedIn: false,
+        familyLoginType: parsed.familyLoginType === 'shared' ? 'shared' : 'individual',
         academicYear: resolvedYear,
         selectedEduMonth: resolvedEduMonth,
         selectedFinanceMonth: resolvedFinanceMonth,
@@ -877,6 +934,7 @@
       const [loginPassword, setLoginPassword] = useState('');
       const [familySelectedId, setFamilySelectedId] = useState(state.activeFamilyStudentId || 'st-1');
       const [familyPassInput, setFamilyPassInput] = useState('');
+      const [sharedFamilyCodeInput, setSharedFamilyCodeInput] = useState('');
 
       const [selectedGiftOption, setSelectedGiftOption] = useState('stationery');
       const [giftSuggestionText, setGiftSuggestionText] = useState('');
@@ -887,6 +945,8 @@
       const [openInvoiceMonthKey, setOpenInvoiceMonthKey] = useState('');
       const [claimAmountMap, setClaimAmountMap] = useState({});
       const [claimNoteMap, setClaimNoteMap] = useState({});
+      const [familyBulkPayAmount, setFamilyBulkPayAmount] = useState('');
+      const [familyBulkPayNote, setFamilyBulkPayNote] = useState('');
 
       const [regFirstName, setRegFirstName] = useState('');
       const [regLastName, setRegLastName] = useState('');
@@ -921,7 +981,7 @@
       const [hwTitle, setHwTitle] = useState('');
       const [hwDesc, setHwDesc] = useState('');
       const [hwMonth, setHwMonth] = useState('آذر');
-      const [smsTemplateKey, setSmsTemplateKey] = useState('discount');
+      const [smsTemplateKey, setSmsTemplateKey] = useState('credentials');
       const [smsCustomText, setSmsCustomText] = useState('');
       const [withdrawReasonInput, setWithdrawReasonInput] = useState('');
       const [withdrawDateInput, setWithdrawDateInput] = useState(getTodayPersianDate(activeYear));
@@ -984,6 +1044,91 @@
         if (showToast) showToast(message, toastType);
       }
 
+      function buildCredentialsMessage(student, allStudents) {
+        if (!student) return '';
+        const members = findFamilyMembers(student, allStudents || state.students);
+        const memberNames = members
+          .map(function (m) {
+            return m.firstName + ' ' + m.lastName;
+          })
+          .join(' و ');
+        const famCode = String(student.familyCode || student.familyPassword || '').trim();
+        const indivPass = String(student.familyPassword || '').trim();
+        const portalLink =
+          typeof window !== 'undefined' && window.location && window.location.href
+            ? window.location.href
+            : '';
+
+        return (
+          'مشخصات ورود به پرتال خانواده خانه قرآن باقیات الصالحات (امامیه فندرسک):\n' +
+          'قرآن‌آموز: ' +
+          student.firstName +
+          ' ' +
+          student.lastName +
+          ' (فرزند ' +
+          student.fatherName +
+          ')\n' +
+          'رمز ورود فردی: ' +
+          toPersianDigits(indivPass) +
+          '\n' +
+          'رمز مشترک خانواده (' +
+          memberNames +
+          '): ' +
+          toPersianDigits(famCode) +
+          (portalLink ? '\nآدرس سامانه: ' + portalLink : '')
+        );
+      }
+
+      async function handleCopyCredentialsMessage(student) {
+        const msg = buildCredentialsMessage(student, state.students);
+        if (!msg) return;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(msg);
+            notify('متن مشخصات کاربری و رمزها کپی شد.');
+            return;
+          }
+        } catch (e) {}
+
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = msg;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          notify('متن مشخصات کاربری و رمزها کپی شد.');
+        } catch (err) {
+          notify('کپی متن انجام نشد.', 'error');
+        }
+      }
+
+      function handleSendCredentialsToStudent(studentId) {
+        const st = state.students.find(function (s) {
+          return s.id === studentId;
+        });
+        if (!st) return;
+        const msgText = buildCredentialsMessage(st, state.students);
+        const logItem = {
+          id: 'sms-cred-' + Date.now(),
+          title: 'ارسال مشخصات کاربری و رمز ورود',
+          text: msgText,
+          sentAt: getNowPersianStamp(activeYear)
+        };
+
+        setState(function (prev) {
+          return Object.assign({}, prev, {
+            students: prev.students.map(function (s) {
+              if (s.id !== studentId) return s;
+              return Object.assign({}, s, {
+                smsHistory: [logItem].concat(s.smsHistory || [])
+              });
+            })
+          });
+        });
+        notify('مشخصات کاربری برای ' + st.firstName + ' ' + st.lastName + ' آماده و در تاریخچه ثبت شد.');
+      }
+
       function openStudentProfileModal(st) {
         if (!st) return;
         setProfileStudentId(st.id);
@@ -1011,14 +1156,24 @@
         }
 
         setState(function (prev) {
+          const cleanPhone = normalizePhone(editPhone.trim());
+          const siblingPeer = prev.students.find(function (other) {
+            return other.id !== studentId && cleanPhone && normalizePhone(other.phone) === cleanPhone;
+          });
+
           return Object.assign({}, prev, {
             students: prev.students.map(function (st) {
               if (st.id !== studentId) return st;
+              const resolvedFamilyCode =
+                (siblingPeer && siblingPeer.familyCode) ||
+                st.familyCode ||
+                generateUniqueCode(prev.students, Date.now(), 'familyCode');
               return Object.assign({}, st, {
                 firstName: editFirstName.trim(),
                 lastName: editLastName.trim(),
                 fatherName: editFatherName.trim(),
                 phone: editPhone.trim(),
+                familyCode: resolvedFamilyCode,
                 classId: editClassId || st.classId,
                 isCovered: Boolean(editIsCovered),
                 hasSibling: Boolean(editHasSibling),
@@ -1070,7 +1225,9 @@
         const note = (claimNoteMap[key] || '').trim();
         const claimItem = {
           id: 'pc-' + Date.now(),
+          claimScope: 'single',
           studentId: student.id,
+          studentIds: [student.id],
           studentName: student.firstName + ' ' + student.lastName,
           phone: student.phone,
           month: monthName,
@@ -1101,6 +1258,50 @@
         notify('گزارش پرداخت برای مدیر ارسال شد تا پس از بررسی تایید شود.');
       }
 
+      function handleFamilySubmitFamilyBulkClaim(members, monthName, totalDebtAmount) {
+        if (!Array.isArray(members) || members.length === 0) return;
+        const enteredAmt = Number(familyBulkPayAmount);
+        const finalClaimAmt = enteredAmt > 0 ? enteredAmt : Math.max(0, Number(totalDebtAmount) || 0);
+        if (finalClaimAmt <= 0) {
+          notify('مبلغ واریزی خانوادگی معتبر نیست.', 'error');
+          return;
+        }
+        const namesStr = members
+          .map(function (m) {
+            return m.firstName + ' ' + m.lastName;
+          })
+          .join(' و ');
+        const noteStr = (familyBulkPayNote || '').trim();
+
+        const claimItem = {
+          id: 'pc-fam-' + Date.now(),
+          claimScope: 'family_bulk',
+          studentId: members[0].id,
+          studentIds: members.map(function (m) {
+            return m.id;
+          }),
+          studentName: 'پرداخت خانوادگی (' + namesStr + ')',
+          phone: members[0].phone,
+          month: monthName,
+          invoiceAmount: Math.max(0, Number(totalDebtAmount) || 0),
+          claimedAmount: finalClaimAmt,
+          note: noteStr ? 'پرداخت یکجای خانواده: ' + noteStr : 'پرداخت یکجای اعضای خانواده',
+          cardNumber: (state.paymentInfo && state.paymentInfo.cardNumber) || '',
+          status: 'pending',
+          createdAt: getNowPersianStamp(activeYear)
+        };
+
+        setState(function (prev) {
+          return Object.assign({}, prev, {
+            paymentClaims: [claimItem].concat(prev.paymentClaims || [])
+          });
+        });
+
+        setFamilyBulkPayAmount('');
+        setFamilyBulkPayNote('');
+        notify('گزارش پرداخت یکجای خانواده ارسال شد.');
+      }
+
       function handleApprovePaymentClaim(claimId) {
         const targetClaim = (state.paymentClaims || []).find(function (c) {
           return c.id === claimId;
@@ -1109,13 +1310,20 @@
 
         const amt = Math.max(0, Number(targetClaim.claimedAmount) || 0);
         const monthName = targetClaim.month;
-        const studentId = targetClaim.studentId;
         const payDate = getTodayPersianDate(activeYear);
+        const targetIds =
+          Array.isArray(targetClaim.studentIds) && targetClaim.studentIds.length > 0
+            ? targetClaim.studentIds
+            : [targetClaim.studentId];
 
         setState(function (prev) {
           const yr = prev.academicYear || '۱۴۰۵';
+          let remainingToDistribute = amt;
+
           const nextStudents = prev.students.map(function (st) {
-            if (st.id !== studentId) return st;
+            const idxInTarget = targetIds.indexOf(st.id);
+            if (idxInTarget === -1) return st;
+
             const oldChain = computeChainLedger(st, prev.discounts, monthName);
             const oldRow =
               oldChain.rows.find(function (r) {
@@ -1135,15 +1343,30 @@
               oldRow.grossDue - (prevCashPaid + prevWalletApplied)
             );
 
-            const acceptedForTuition = Math.min(amt, remainingBefore);
-            const overpaymentGain = Math.max(0, amt - remainingBefore);
+            let shareForThisStudent = 0;
+            if (targetIds.length === 1) {
+              shareForThisStudent = remainingToDistribute;
+              remainingToDistribute = 0;
+            } else if (idxInTarget === targetIds.length - 1) {
+              shareForThisStudent = remainingToDistribute;
+              remainingToDistribute = 0;
+            } else {
+              shareForThisStudent = Math.min(remainingBefore, remainingToDistribute);
+              remainingToDistribute = Math.max(0, remainingToDistribute - shareForThisStudent);
+            }
+
+            const acceptedForTuition = Math.min(shareForThisStudent, remainingBefore);
+            const overpaymentGain = Math.max(0, shareForThisStudent - remainingBefore);
 
             const nextPayments = Object.assign({}, st.payments, {
               [monthName]: {
                 paid: prevCashPaid + acceptedForTuition,
                 walletApplied: prevWalletApplied,
                 overpaymentFromMonth: prevOverFromMonth + overpaymentGain,
-                method: 'کارت به کارت (تایید شده)',
+                method:
+                  targetClaim.claimScope === 'family_bulk'
+                    ? 'پرداخت خانوادگی (تایید شده)'
+                    : 'کارت به کارت (تایید شده)',
                 date: payDate
               }
             });
@@ -1161,7 +1384,7 @@
               overpaymentGain > 0
                 ? [
                     {
-                      id: 'wh-over-' + Date.now(),
+                      id: 'wh-over-' + Date.now() + '-' + st.id,
                       dateTime: getNowPersianStamp(yr),
                       month: monthName,
                       category: 'overpayment',
@@ -1259,6 +1482,7 @@
                 isLoggedIn: prev.isLoggedIn,
                 activePortalMode: prev.activePortalMode,
                 activeFamilyStudentId: prev.activeFamilyStudentId,
+                familyLoginType: prev.familyLoginType,
                 activeTab: prev.activeTab,
                 sync: Object.assign({}, merged.sync, {
                   webAppUrl: cleanUrl,
@@ -1429,6 +1653,40 @@
 
       function handleFamilyPortalLogin(e) {
         if (e && e.preventDefault) e.preventDefault();
+
+        if (state.familyLoginType === 'shared') {
+          const enteredCode = (sharedFamilyCodeInput || '').trim();
+          if (!enteredCode) {
+            notify('رمز مشترک خانواده را وارد کنید.', 'error');
+            return;
+          }
+          const matchingMembers = state.students.filter(function (s) {
+            return String(s.familyCode || '').trim() === enteredCode;
+          });
+          if (matchingMembers.length === 0) {
+            notify('رمز مشترک خانواده یافت نشد.', 'error');
+            return;
+          }
+          const primaryMember = matchingMembers[0];
+          setSharedFamilyCodeInput('');
+          setOpenInvoiceMonthKey('');
+          setFamilyBulkPayAmount('');
+          setFamilyBulkPayNote('');
+          setState(function (prev) {
+            return Object.assign({}, prev, {
+              isLoggedIn: true,
+              activePortalMode: 'family',
+              activeFamilyStudentId: primaryMember.id
+            });
+          });
+          notify(
+            'ورود مشترک خانواده انجام شد (' +
+              formatNumber(matchingMembers.length) +
+              ' عضو).'
+          );
+          return;
+        }
+
         const targetStudent =
           state.students.find(function (s) {
             return s.id === familySelectedId;
@@ -1439,13 +1697,14 @@
           return;
         }
 
-        const expectedPass = String(targetStudent.familyPassword || '').trim();
+        const indivPass = String(targetStudent.familyPassword || '').trim();
+        const famPass = String(targetStudent.familyCode || '').trim();
         const entered = (familyPassInput || '').trim();
         if (!entered) {
-          notify('رمز یکتای قرآن‌آموز را وارد کنید.', 'error');
+          notify('رمز یکتای قرآن‌آموز یا رمز خانواده را وارد کنید.', 'error');
           return;
         }
-        if (entered !== expectedPass) {
+        if (entered !== indivPass && (!famPass || entered !== famPass)) {
           notify('رمز عبور وارد شده صحیح نیست.', 'error');
           return;
         }
@@ -1456,6 +1715,8 @@
         setGiftSuggestionText('');
         setIncludeCreditWithQuranGift(false);
         setOpenInvoiceMonthKey('');
+        setFamilyBulkPayAmount('');
+        setFamilyBulkPayNote('');
         setState(function (prev) {
           return Object.assign({}, prev, {
             isLoggedIn: true,
@@ -1471,6 +1732,7 @@
         setLoginUsername('');
         setLoginPassword('');
         setFamilyPassInput('');
+        setSharedFamilyCodeInput('');
         setOpenInvoiceMonthKey('');
         setState(function (prev) {
           return Object.assign({}, prev, {
@@ -1787,7 +2049,16 @@
           return;
         }
 
-        const uniquePass = generateUniqueFamilyPassword(state.students, Date.now());
+        const cleanPhone = normalizePhone(regPhone.trim());
+        const existingFamilyPeer = state.students.find(function (st) {
+          return cleanPhone && normalizePhone(st.phone) === cleanPhone;
+        });
+
+        const uniquePass = generateUniqueCode(state.students, Date.now(), 'familyPassword');
+        const sharedFamilyCode =
+          (existingFamilyPeer && existingFamilyPeer.familyCode) ||
+          generateUniqueCode(state.students, Date.now() + 337, 'familyCode');
+
         const newId = 'st-' + Date.now();
         const targetClass = regClassId || (state.classes[0] ? state.classes[0].id : '');
         const initialPayments = {};
@@ -1817,6 +2088,7 @@
           withdrawMonth: '',
           withdrawReason: '',
           familyPassword: uniquePass,
+          familyCode: sharedFamilyCode,
           classStars: 0,
           extraStars: 0,
           payments: initialPayments,
@@ -1849,22 +2121,46 @@
         setRegHasSibling(false);
         setRegSiblingInfo('');
         setRegDiscountId('');
-        notify('ثبت‌نام انجام شد. رمز یکتا: ' + toPersianDigits(uniquePass));
+        notify(
+          'ثبت‌نام انجام شد. رمز فردی: ' +
+            toPersianDigits(uniquePass) +
+            ' | رمز خانواده: ' +
+            toPersianDigits(sharedFamilyCode)
+        );
       }
 
-      function handleRegenerateUniquePassword(studentId) {
-        const nextUnique = generateUniqueFamilyPassword(state.students, Date.now());
+      function handleRegenerateUniquePassword(studentId, mode) {
+        const isFamilyMode = mode === 'family';
+        const nextCode = generateUniqueCode(
+          state.students,
+          Date.now() + (isFamilyMode ? 91 : 0),
+          isFamilyMode ? 'familyCode' : 'familyPassword'
+        );
+
         setState(function (prev) {
+          const target = prev.students.find(function (s) {
+            return s.id === studentId;
+          });
+          const targetPhone = target ? normalizePhone(target.phone) : '';
+
           return Object.assign({}, prev, {
             students: prev.students.map(function (st) {
+              if (isFamilyMode && targetPhone && normalizePhone(st.phone) === targetPhone) {
+                return Object.assign({}, st, { familyCode: nextCode });
+              }
               if (st.id === studentId) {
-                return Object.assign({}, st, { familyPassword: nextUnique });
+                return isFamilyMode
+                  ? Object.assign({}, st, { familyCode: nextCode })
+                  : Object.assign({}, st, { familyPassword: nextCode });
               }
               return st;
             })
           });
         });
-        notify('رمز یکتای جدید: ' + toPersianDigits(nextUnique));
+        notify(
+          (isFamilyMode ? 'رمز مشترک جدید خانواده: ' : 'رمز فردی جدید: ') +
+            toPersianDigits(nextCode)
+        );
       }
 
       function toggleDiscMonth(m) {
@@ -2121,6 +2417,9 @@
         if (smsCustomText && smsCustomText.trim()) {
           return smsCustomText.trim();
         }
+        if (smsTemplateKey === 'credentials') {
+          return buildCredentialsMessage(student, state.students);
+        }
         const chain = computeChainLedger(student, state.discounts, state.selectedFinanceMonth);
         const walletSum = computeWalletSummary(student);
         const fullName = student.firstName + ' ' + student.lastName;
@@ -2158,7 +2457,9 @@
         const logItem = {
           id: 'sms-' + Date.now(),
           title:
-            smsTemplateKey === 'tuition'
+            smsTemplateKey === 'credentials'
+              ? 'مشخصات کاربری و رمز ورود'
+              : smsTemplateKey === 'tuition'
               ? 'یادآوری شهریه و کیف پول'
               : smsTemplateKey === 'occasion'
               ? 'پیامک مناسبتی'
@@ -3369,6 +3670,7 @@
                     type="button"
                     onClick={function () {
                       setFamilyPassInput('');
+                      setSharedFamilyCodeInput('');
                       setState(function (prev) {
                         return Object.assign({}, prev, { activePortalMode: 'family' });
                       });
@@ -3427,43 +3729,101 @@
                   </form>
                 ) : (
                   <form onSubmit={handleFamilyPortalLogin} autoComplete="off" className="space-y-4">
-                    <div>
-                      <label className="block text-xs font-bold text-emerald-950 mb-1">
-                        انتخاب قرآن‌آموز
-                      </label>
-                      <select
-                        value={familySelectedId}
-                        onChange={function (e) {
-                          setFamilySelectedId(e.target.value);
+                    <div className="grid grid-cols-2 gap-2 p-1 bg-cream-100 rounded-xl border border-cream-200">
+                      <button
+                        type="button"
+                        onClick={function () {
+                          setState(function (prev) {
+                            return Object.assign({}, prev, { familyLoginType: 'individual' });
+                          });
                         }}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-emerald-900/20 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-gold-500"
+                        className={`py-2 px-2 rounded-lg text-xs font-extrabold transition cursor-pointer ${
+                          state.familyLoginType !== 'shared'
+                            ? 'bg-emerald-800 text-white shadow'
+                            : 'text-emerald-950 hover:bg-white'
+                        }`}
                       >
-                        {state.students.map(function (st) {
-                          return (
-                            <option key={st.id} value={st.id}>
-                              {st.firstName} {st.lastName} (فرزند {st.fatherName})
-                              {st.status === 'withdrawn' ? ' - انصراف داده' : ''}
-                            </option>
-                          );
-                        })}
-                      </select>
+                        ورود انتخاب قرآن‌آموز
+                      </button>
+                      <button
+                        type="button"
+                        onClick={function () {
+                          setState(function (prev) {
+                            return Object.assign({}, prev, { familyLoginType: 'shared' });
+                          });
+                        }}
+                        className={`py-2 px-2 rounded-lg text-xs font-extrabold transition cursor-pointer ${
+                          state.familyLoginType === 'shared'
+                            ? 'bg-amber-700 text-white shadow'
+                            : 'text-emerald-950 hover:bg-white'
+                        }`}
+                      >
+                        ورود مشترک خواهر و برادر
+                      </button>
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-bold text-emerald-950 mb-1">
-                        رمز یکتای قرآن‌آموز
-                      </label>
-                      <input
-                        type="password"
-                        autoComplete="new-password"
-                        value={familyPassInput}
-                        onChange={function (e) {
-                          setFamilyPassInput(e.target.value);
-                        }}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-emerald-900/20 text-sm focus:outline-none focus:ring-2 focus:ring-gold-500"
-                        placeholder="رمز یکتا"
-                      />
-                    </div>
+                    {state.familyLoginType === 'shared' ? (
+                      <div className="space-y-3 bg-amber-50/70 p-3.5 rounded-2xl border border-amber-200">
+                        <div>
+                          <label className="block text-xs font-bold text-emerald-950 mb-1">
+                            رمز مشترک خانواده
+                          </label>
+                          <input
+                            type="password"
+                            autoComplete="new-password"
+                            value={sharedFamilyCodeInput}
+                            onChange={function (e) {
+                              setSharedFamilyCodeInput(e.target.value);
+                            }}
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-amber-300 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                            placeholder="رمز مشترک خانواده را وارد کنید"
+                          />
+                        </div>
+                        <p className="text-[11px] text-amber-900">
+                          با رمز مشترک خانواده، پرونده همه فرزندان هم‌خانواده نمایش داده می‌شود و امکان پرداخت یکجا با حفظ کیف پول مجزای هر نفر فراهم است.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <div>
+                          <label className="block text-xs font-bold text-emerald-950 mb-1">
+                            انتخاب قرآن‌آموز
+                          </label>
+                          <select
+                            value={familySelectedId}
+                            onChange={function (e) {
+                              setFamilySelectedId(e.target.value);
+                            }}
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-emerald-900/20 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-gold-500"
+                          >
+                            {state.students.map(function (st) {
+                              return (
+                                <option key={st.id} value={st.id}>
+                                  {st.firstName} {st.lastName} (فرزند {st.fatherName})
+                                  {st.status === 'withdrawn' ? ' - انصراف داده' : ''}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-emerald-950 mb-1">
+                            رمز یکتای قرآن‌آموز یا رمز مشترک خانواده
+                          </label>
+                          <input
+                            type="password"
+                            autoComplete="new-password"
+                            value={familyPassInput}
+                            onChange={function (e) {
+                              setFamilyPassInput(e.target.value);
+                            }}
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-emerald-900/20 text-sm focus:outline-none focus:ring-2 focus:ring-gold-500"
+                            placeholder="رمز یکتا یا رمز خانواده"
+                          />
+                        </div>
+                      </div>
+                    )}
 
                     <button
                       type="submit"
@@ -3484,6 +3844,9 @@
           state.students.find(function (s) {
             return s.id === state.activeFamilyStudentId;
           }) || state.students[0];
+        const familySiblings = famStudent ? findFamilyMembers(famStudent, state.students) : [];
+        const hasMultipleSiblingsInFamily = familySiblings.length > 1;
+
         const famChain = famStudent
           ? computeChainLedger(famStudent, state.discounts, state.selectedFinanceMonth)
           : null;
@@ -3516,7 +3879,10 @@
           : [];
         const studentPaymentClaims = famStudent
           ? (state.paymentClaims || []).filter(function (c) {
-              return c.studentId === famStudent.id;
+              return (
+                c.studentId === famStudent.id ||
+                (Array.isArray(c.studentIds) && c.studentIds.indexOf(famStudent.id) >= 0)
+              );
             })
           : [];
         const studentNotes = famStudent && Array.isArray(famStudent.notes) ? famStudent.notes : [];
@@ -3533,6 +3899,36 @@
                 return famStudent.id + '__' + item.month === openInvoiceMonthKey;
               }) || null
             : null;
+
+        const familyBulkSummary = useMemo(
+          function () {
+            const targetMonth = state.selectedFinanceMonth || 'آذر';
+            let totalFamilyDebt = 0;
+            let totalFamilyWallet = 0;
+            const perMember = familySiblings.map(function (mem) {
+              const ch = computeChainLedger(mem, state.discounts, targetMonth);
+              const wl = computeWalletSummary(mem);
+              const r =
+                ch.rows.find(function (rowItem) {
+                  return rowItem.month === targetMonth;
+                }) || ch.rows[0];
+              const debtVal = r ? r.closingDebt : 0;
+              totalFamilyDebt += debtVal;
+              totalFamilyWallet += wl.totalBalance;
+              return {
+                member: mem,
+                debt: debtVal,
+                walletBalance: wl.totalBalance
+              };
+            });
+            return {
+              perMember: perMember,
+              totalFamilyDebt: totalFamilyDebt,
+              totalFamilyWallet: totalFamilyWallet
+            };
+          },
+          [familySiblings, state.discounts, state.selectedFinanceMonth]
+        );
 
         return (
           <div className="min-h-screen bg-cream-50 text-emerald-950 pb-12">
@@ -3574,6 +3970,54 @@
 
             {famStudent && famChain && famWallet && (
               <main className="max-w-6xl mx-auto px-4 pt-6 space-y-6">
+                {hasMultipleSiblingsInFamily && (
+                  <div className="card-surface rounded-2xl p-4 bg-amber-50/60 border-2 border-gold-300 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-xs sm:text-sm font-black text-emerald-950">
+                        اعضای خانواده ({formatNumber(familySiblings.length)} قرآن‌آموز) — رمز مشترک خانواده:{' '}
+                        <span className="font-mono bg-white px-2 py-0.5 rounded border border-amber-300 text-amber-950">
+                          {toPersianDigits(famStudent.familyCode || famStudent.familyPassword)}
+                        </span>
+                      </h3>
+                      <span className="text-[11px] text-gray-600 font-bold">
+                        برای مشاهده جزئیات هر فرزند، نام او را انتخاب کنید (کیف پول هر نفر مجزاست).
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {familySiblings.map(function (sib) {
+                        const isCurrent = sib.id === famStudent.id;
+                        const sibChain = computeChainLedger(sib, state.discounts, state.selectedFinanceMonth);
+                        const sibWallet = computeWalletSummary(sib);
+                        return (
+                          <button
+                            key={sib.id}
+                            type="button"
+                            onClick={function () {
+                              setOpenInvoiceMonthKey('');
+                              setState(function (prev) {
+                                return Object.assign({}, prev, { activeFamilyStudentId: sib.id });
+                              });
+                            }}
+                            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border transition cursor-pointer ${
+                              isCurrent
+                                ? 'bg-emerald-800 text-white border-emerald-950 shadow'
+                                : 'bg-white text-emerald-950 border-amber-300 hover:bg-amber-100/70'
+                            }`}
+                          >
+                            <span>
+                              {sib.firstName} {sib.lastName}
+                            </span>
+                            <span className="mr-2 text-[11px] opacity-90">
+                              | بدهی: {formatMoney(sibChain.finalDebt)} | کیف پول:{' '}
+                              {formatMoney(sibWallet.totalBalance)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 <div className="card-surface rounded-2xl p-4 sm:p-6 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cream-200 pb-4">
                     <div>
@@ -3647,7 +4091,7 @@
                             <strong className="text-emerald-800">
                               {formatMoney(currentMonthNetFee)}
                             </strong>{' '}
-                            محاسبه شده است و پاداش ثبت‌شده در کیف پول{' '}
+                            محاسبه شده است و پاداش ثبت‌شده در کیف پول مجزای این قرآن‌آموز{' '}
                             <strong className="text-amber-900">
                               {formatMoney(famWallet.rewardBalance)}
                             </strong>{' '}
@@ -3657,31 +4101,11 @@
                           <>
                             در حال حاضر طرح تخفیفی روی این پرونده اعمال نشده است؛ شهریه ماه{' '}
                             <strong>{state.selectedFinanceMonth}</strong>{' '}
-                            <strong>{formatMoney(currentMonthNetFee)}</strong> و پاداش محاسبه‌شده در کیف پول{' '}
+                            <strong>{formatMoney(currentMonthNetFee)}</strong> و پاداش محاسبه‌شده در کیف پول مجزا{' '}
                             <strong>{formatMoney(famWallet.rewardBalance)}</strong> است.
                           </>
                         )}
                       </p>
-
-                      {state.discounts && state.discounts.length > 0 && (
-                        <div className="flex flex-wrap gap-2 pt-1">
-                          {state.discounts.map(function (d) {
-                            const isMine = assignedDiscount && assignedDiscount.id === d.id;
-                            return (
-                              <span
-                                key={d.id}
-                                className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border ${
-                                  isMine
-                                    ? 'bg-emerald-800 text-white border-emerald-900'
-                                    : 'bg-white text-amber-950 border-amber-200'
-                                }`}
-                              >
-                                {d.title} ({d.periodText} — {formatMoney(d.monthlyAmount)}/ماه)
-                              </span>
-                            );
-                          })}
-                        </div>
-                      )}
                     </div>
                   )}
 
@@ -3715,6 +4139,99 @@
                     </div>
                   </div>
                 </div>
+
+                {hasMultipleSiblingsInFamily && (
+                  <div className="card-surface rounded-2xl p-4 sm:p-6 space-y-4 border-2 border-emerald-200">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cream-200 pb-3">
+                      <div>
+                        <h3 className="text-sm sm:text-base font-black text-emerald-950">
+                          پرداخت یکجای مانده شهریه خانواده ({state.selectedFinanceMonth})
+                        </h3>
+                        <p className="text-xs text-gray-600 mt-0.5">
+                          کیف پول هر قرآن‌آموز مجزا است؛ ابتدا اعتبار کیف پول هر فرد را در جدول زیر روی همان فرد اعمال کنید و سپس مانده یکجا را ارسال نمایید.
+                        </p>
+                      </div>
+                      <div className="text-left">
+                        <span className="block text-[11px] text-gray-600 font-bold">
+                          جمع مانده بدهی خانواده در {state.selectedFinanceMonth}
+                        </span>
+                        <span className="text-base font-black text-red-700">
+                          {formatMoney(familyBulkSummary.totalFamilyDebt)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {familyBulkSummary.perMember.map(function (item) {
+                        return (
+                          <div
+                            key={item.member.id}
+                            className="p-3 rounded-xl bg-cream-50 border border-cream-200 text-xs space-y-1"
+                          >
+                            <div className="font-extrabold text-emerald-950">
+                              {item.member.firstName} {item.member.lastName}
+                            </div>
+                            <div className="text-red-700 font-bold">
+                              مانده بدهی: {formatMoney(item.debt)}
+                            </div>
+                            <div className="text-blue-800 font-bold">
+                              کیف پول مجزا: {formatMoney(item.walletBalance)}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {familyBulkSummary.totalFamilyDebt > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end bg-amber-50/70 p-3.5 rounded-2xl border border-amber-200">
+                        <div>
+                          <label className="block text-xs font-bold mb-1">
+                            مبلغ پرداخت یکجا (تومان)
+                          </label>
+                          <input
+                            type="number"
+                            min="1"
+                            placeholder={String(familyBulkSummary.totalFamilyDebt)}
+                            value={familyBulkPayAmount}
+                            onChange={function (e) {
+                              setFamilyBulkPayAmount(e.target.value);
+                            }}
+                            className="w-full px-3 py-2 rounded-xl bg-white border border-gray-300 text-xs font-bold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold mb-1">
+                            توضیح پرداخت خانوادگی (اختیاری)
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="مثلاً واریز یکجا برای فرزندان"
+                            value={familyBulkPayNote}
+                            onChange={function (e) {
+                              setFamilyBulkPayNote(e.target.value);
+                            }}
+                            className="w-full px-3 py-2 rounded-xl bg-white border border-gray-300 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <button
+                            type="button"
+                            onClick={function () {
+                              handleFamilySubmitFamilyBulkClaim(
+                                familySiblings,
+                                state.selectedFinanceMonth || 'آذر',
+                                familyBulkSummary.totalFamilyDebt
+                              );
+                            }}
+                            className="w-full py-2.5 px-4 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold cursor-pointer"
+                          >
+                            ثبت پرداخت یکجای خانواده
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                   <div className="card-surface rounded-2xl p-4 sm:p-5 space-y-3">
@@ -3950,10 +4467,10 @@
                 <div className="card-surface rounded-2xl p-4 sm:p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="font-extrabold text-sm sm:text-base text-emerald-950">
-                      صورت‌حساب شهریه
+                      صورت‌حساب شهریه ({famStudent.firstName} {famStudent.lastName})
                     </h3>
                     <span className="text-xs font-bold text-blue-900 bg-blue-50 border border-blue-200 px-3 py-1 rounded-xl">
-                      اعتبار قابل استفاده کیف پول: {formatMoney(famWallet.totalBalance)}
+                      اعتبار قابل استفاده کیف پول مجزا: {formatMoney(famWallet.totalBalance)}
                     </span>
                   </div>
 
@@ -4223,8 +4740,12 @@
                             className="p-3 rounded-xl bg-cream-50 border border-cream-200 flex flex-wrap items-center justify-between gap-2 text-xs"
                           >
                             <div>
-                              <span className="font-extrabold">ماه {clm.month}</span> — مبلغ:{' '}
-                              <strong>{formatMoney(clm.claimedAmount)}</strong>
+                              <span className="font-extrabold">
+                                {clm.claimScope === 'family_bulk'
+                                  ? clm.studentName + ' — ماه ' + clm.month
+                                  : 'ماه ' + clm.month}
+                              </span>{' '}
+                              — مبلغ: <strong>{formatMoney(clm.claimedAmount)}</strong>
                               {clm.note ? ' (' + clm.note + ')' : ''}
                               <span className="text-[11px] text-gray-500 mr-2">
                                 [{toPersianDigits(clm.createdAt)}]
@@ -4244,7 +4765,7 @@
 
                 <div className="card-surface rounded-2xl p-4 sm:p-5 space-y-3">
                   <h3 className="font-extrabold text-sm sm:text-base text-emerald-950">
-                    گردش مالی کیف پول ({formatMoney(famWallet.totalBalance)})
+                    گردش مالی کیف پول مجزای {famStudent.firstName} {famStudent.lastName} ({formatMoney(famWallet.totalBalance)})
                   </h3>
                   <div className="overflow-x-auto">
                     <table className="w-full text-right border-collapse text-xs">
@@ -4801,7 +5322,7 @@
                         <tr className="bg-emerald-900 text-white">
                           <th className="p-2.5 rounded-tr-xl">قرآن‌آموز</th>
                           <th className="p-2.5">پدر / تماس</th>
-                          <th className="p-2.5">رمز یکتا</th>
+                          <th className="p-2.5">رمز فردی / رمز خانواده</th>
                           <th className="p-2.5">تعرفه</th>
                           <th className="p-2.5">تخفیف</th>
                           <th className="p-2.5 rounded-tl-xl">عملیات</th>
@@ -4817,14 +5338,22 @@
                         ) : (
                           filteredStudents.map(function (st) {
                             const ch = computeChainLedger(st, state.discounts, state.selectedFinanceMonth);
+                            const members = findFamilyMembers(st, state.students);
                             return (
                               <tr key={st.id} className="border-b border-cream-200 hover:bg-cream-50/80">
                                 <td className="p-2.5 font-extrabold">
-                                  {st.firstName} {st.lastName}
-                                  {st.status === 'withdrawn' && (
-                                    <span className="mr-2 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px]">
-                                      انصراف
-                                    </span>
+                                  <div>
+                                    {st.firstName} {st.lastName}
+                                    {st.status === 'withdrawn' && (
+                                      <span className="mr-2 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px]">
+                                        انصراف
+                                      </span>
+                                    )}
+                                  </div>
+                                  {members.length > 1 && (
+                                    <div className="text-[10px] text-emerald-800 font-bold mt-0.5">
+                                      هم‌خانواده ({formatNumber(members.length)} نفر)
+                                    </div>
                                   )}
                                 </td>
                                 <td className="p-2.5">
@@ -4833,19 +5362,35 @@
                                     {toPersianDigits(st.phone)}
                                   </div>
                                 </td>
-                                <td className="p-2.5">
+                                <td className="p-2.5 space-y-1">
                                   <div className="flex items-center gap-1.5">
+                                    <span className="text-[10px] text-gray-600">فردی:</span>
                                     <span className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-950 font-mono font-black text-xs">
                                       {toPersianDigits(st.familyPassword)}
                                     </span>
                                     <button
                                       type="button"
                                       onClick={function () {
-                                        handleRegenerateUniquePassword(st.id);
+                                        handleRegenerateUniquePassword(st.id, 'individual');
                                       }}
-                                      className="px-2 py-0.5 rounded bg-gray-100 hover:bg-gray-200 text-gray-700 text-[10px] font-bold cursor-pointer"
+                                      className="px-1.5 py-0.5 rounded bg-gray-100 hover:bg-gray-200 text-gray-700 text-[10px] font-bold cursor-pointer"
                                     >
-                                      رمز جدید
+                                      جدید
+                                    </button>
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-[10px] text-gray-600">خانواده:</span>
+                                    <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-950 font-mono font-black text-xs">
+                                      {toPersianDigits(st.familyCode || st.familyPassword)}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={function () {
+                                        handleRegenerateUniquePassword(st.id, 'family');
+                                      }}
+                                      className="px-1.5 py-0.5 rounded bg-gray-100 hover:bg-gray-200 text-gray-700 text-[10px] font-bold cursor-pointer"
+                                    >
+                                      جدید
                                     </button>
                                   </div>
                                 </td>
@@ -4883,6 +5428,24 @@
                                       className="px-2.5 py-1 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white text-[11px] font-bold cursor-pointer"
                                     >
                                       پرونده
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={function () {
+                                        handleCopyCredentialsMessage(st);
+                                      }}
+                                      className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 text-[11px] font-bold cursor-pointer"
+                                    >
+                                      کپی مشخصات
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={function () {
+                                        handleSendCredentialsToStudent(st.id);
+                                      }}
+                                      className="px-2.5 py-1 rounded-lg bg-gold-600 hover:bg-gold-700 text-white text-[11px] font-bold cursor-pointer"
+                                    >
+                                      ارسال مشخصات
                                     </button>
                                     {st.status === 'withdrawn' ? (
                                       <button
@@ -5648,23 +6211,19 @@
                                   </div>
                                   {row.walletApplied > 0 && (
                                     <div className="text-blue-800 font-bold">
-                                      کیف پول: {formatMoney(row.walletApplied)}
+                                      از کیف پول: {formatMoney(row.walletApplied)}
                                     </div>
                                   )}
-                                  <div>
-                                    {row.closingDebt > 0 ? (
-                                      <span className="text-red-700 font-extrabold">
-                                        مانده: {formatMoney(row.closingDebt)}
-                                      </span>
-                                    ) : (
-                                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 font-extrabold text-[10px]">
-                                        تسویه
-                                      </span>
-                                    )}
+                                  <div
+                                    className={`font-extrabold ${
+                                      row.closingDebt > 0 ? 'text-red-700' : 'text-emerald-700'
+                                    }`}
+                                  >
+                                    مانده: {formatMoney(row.closingDebt)}
                                   </div>
                                 </td>
 
-                                <td className="p-2.5 text-[11px] space-y-0.5 bg-amber-50/40">
+                                <td className="p-2.5 text-[11px] space-y-0.5">
                                   <div>
                                     پاداش: <strong>{formatMoney(wl.rewardBalance)}</strong>
                                   </div>
@@ -5677,7 +6236,7 @@
                                 </td>
 
                                 <td className="p-2.5">
-                                  <div className="flex flex-col gap-1.5 min-w-[165px]">
+                                  <div className="flex flex-wrap items-center gap-1 min-w-[205px]">
                                     <select
                                       value={applyWalletSourceMap[key] || 'reward'}
                                       onChange={function (e) {
@@ -5688,45 +6247,43 @@
                                       }}
                                       className="px-2 py-1 rounded-lg bg-white border border-amber-300 text-[11px] font-bold"
                                     >
-                                      <option value="reward">پاداش ({formatMoney(wl.rewardBalance)})</option>
-                                      <option value="overpayment">
-                                        اضافه پرداخت ({formatMoney(wl.overpaymentBalance)})
-                                      </option>
-                                      <option value="manual">دستی ({formatMoney(wl.manualBalance)})</option>
+                                      <option value="reward">پاداش</option>
+                                      <option value="overpayment">اضافه پرداخت</option>
+                                      <option value="manual">دستی</option>
                                     </select>
-                                    <div className="flex items-center gap-1">
-                                      <input
-                                        type="number"
-                                        placeholder="مبلغ"
-                                        value={applyWalletAmountMap[key] || ''}
-                                        onChange={function (e) {
-                                          const v = e.target.value;
-                                          setApplyWalletAmountMap(function (prev) {
-                                            return Object.assign({}, prev, { [key]: v });
-                                          });
-                                        }}
-                                        className="w-24 px-2 py-1 rounded-lg bg-white border border-gray-300 text-[11px]"
-                                      />
-                                      <button
-                                        type="button"
-                                        onClick={function () {
-                                          handleApplyWalletManuallyToMonth(
-                                            st.id,
-                                            state.selectedFinanceMonth
-                                          );
-                                        }}
-                                        className="px-2.5 py-1 rounded-lg bg-gold-600 hover:bg-gold-700 text-white text-[11px] font-extrabold cursor-pointer"
-                                      >
-                                        اعمال
-                                      </button>
-                                    </div>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      placeholder="مبلغ"
+                                      value={applyWalletAmountMap[key] || ''}
+                                      onChange={function (e) {
+                                        const v = e.target.value;
+                                        setApplyWalletAmountMap(function (prev) {
+                                          return Object.assign({}, prev, { [key]: v });
+                                        });
+                                      }}
+                                      className="w-20 px-2 py-1 rounded-lg bg-white border border-gray-300 text-[11px]"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={function () {
+                                        handleApplyWalletManuallyToMonth(
+                                          st.id,
+                                          state.selectedFinanceMonth
+                                        );
+                                      }}
+                                      className="px-2.5 py-1 rounded-lg bg-gold-600 hover:bg-gold-700 text-white text-[11px] font-bold cursor-pointer"
+                                    >
+                                      اعمال
+                                    </button>
                                   </div>
                                 </td>
 
                                 <td className="p-2.5">
-                                  <div className="flex flex-wrap items-center gap-1.5">
+                                  <div className="flex flex-wrap items-center gap-1 min-w-[225px]">
                                     <input
                                       type="number"
+                                      min="0"
                                       placeholder="مبلغ"
                                       value={payAmountMap[key] || ''}
                                       onChange={function (e) {
@@ -5735,7 +6292,7 @@
                                           return Object.assign({}, prev, { [key]: v });
                                         });
                                       }}
-                                      className="w-24 px-2 py-1 rounded-lg bg-white border border-gray-300 text-xs"
+                                      className="w-24 px-2 py-1 rounded-lg bg-white border border-gray-300 text-[11px]"
                                     />
                                     <select
                                       value={payMethodMap[key] || 'کارت به کارت'}
@@ -5749,7 +6306,6 @@
                                     >
                                       <option value="کارت به کارت">کارت به کارت</option>
                                       <option value="نقدی">نقدی</option>
-                                      <option value="پوز">پوز</option>
                                     </select>
                                     <button
                                       type="button"
@@ -5758,13 +6314,16 @@
                                       }}
                                       className="px-2.5 py-1 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white text-[11px] font-bold cursor-pointer"
                                     >
-                                      ثبت پرداخت
+                                      ثبت
                                     </button>
-                                    {(row.paidAmount > 0 || row.overpaymentFromMonth > 0) && (
+                                    {(row.cashPaid > 0 || row.walletApplied > 0) && (
                                       <button
                                         type="button"
                                         onClick={function () {
-                                          handleCancelTuitionPayment(st.id, state.selectedFinanceMonth);
+                                          handleCancelTuitionPayment(
+                                            st.id,
+                                            state.selectedFinanceMonth
+                                          );
                                         }}
                                         className="px-2 py-1 rounded-lg bg-red-100 hover:bg-red-200 text-red-800 text-[11px] font-bold cursor-pointer"
                                       >
@@ -5786,9 +6345,9 @@
                   <div className="space-y-6">
                     <div className="card-surface rounded-2xl p-4 sm:p-6 space-y-4">
                       <h3 className="text-sm sm:text-base font-black text-emerald-950">
-                        اعتبار دستی کیف پول
+                        ثبت اعتبار یا کسر دستی کیف پول
                       </h3>
-                      <form onSubmit={handleWalletManualSubmit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+                      <form onSubmit={handleWalletManualSubmit} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
                         <div>
                           <label className="block text-xs font-bold mb-1">قرآن‌آموز</label>
                           <select
@@ -5807,8 +6366,9 @@
                             })}
                           </select>
                         </div>
+
                         <div>
-                          <label className="block text-xs font-bold mb-1">نوع</label>
+                          <label className="block text-xs font-bold mb-1">نوع عملیات</label>
                           <select
                             value={walletActionType}
                             onChange={function (e) {
@@ -5816,14 +6376,16 @@
                             }}
                             className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs font-bold"
                           >
-                            <option value="add_manual">افزودن (+)</option>
-                            <option value="deduct_manual">کسر (-)</option>
+                            <option value="add_manual">افزودن اعتبار دستی (+)</option>
+                            <option value="deduct_manual">کسر از اعتبار دستی (-)</option>
                           </select>
                         </div>
+
                         <div>
-                          <label className="block text-xs font-bold mb-1">مبلغ</label>
+                          <label className="block text-xs font-bold mb-1">مبلغ (تومان)</label>
                           <input
                             type="number"
+                            min="1"
                             value={walletAmountInput}
                             onChange={function (e) {
                               setWalletAmountInput(e.target.value);
@@ -5831,30 +6393,31 @@
                             className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs"
                           />
                         </div>
+
                         <div>
                           <label className="block text-xs font-bold mb-1">شرح</label>
-                          <input
-                            type="text"
-                            value={walletDescInput}
-                            onChange={function (e) {
-                              setWalletDescInput(e.target.value);
-                            }}
-                            className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs"
-                          />
-                        </div>
-                        <div>
-                          <button
-                            type="submit"
-                            className="w-full py-2 px-4 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold cursor-pointer"
-                          >
-                            ثبت
-                          </button>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={walletDescInput}
+                              onChange={function (e) {
+                                setWalletDescInput(e.target.value);
+                              }}
+                              className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs"
+                            />
+                            <button
+                              type="submit"
+                              className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold shrink-0 cursor-pointer"
+                            >
+                              ثبت
+                            </button>
+                          </div>
                         </div>
                       </form>
                     </div>
 
-                    <div className="card-surface rounded-2xl p-4 sm:p-6 space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="card-surface rounded-2xl p-4 sm:p-6 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
                         <h3 className="text-sm sm:text-base font-black text-emerald-950">
                           گردش مالی کیف پول
                         </h3>
@@ -5868,7 +6431,7 @@
                           }}
                           className="px-3 py-1.5 rounded-xl bg-cream-50 border border-gray-300 text-xs font-bold"
                         >
-                          <option value="all">همه</option>
+                          <option value="all">همه قرآن‌آموزان</option>
                           {state.students.map(function (st) {
                             return (
                               <option key={st.id} value={st.id}>
@@ -5890,7 +6453,7 @@
                               <th className="p-2.5">شرح</th>
                               <th className="p-2.5">مبلغ</th>
                               <th className="p-2.5">مانده</th>
-                              <th className="p-2.5 rounded-tl-xl">عملیات</th>
+                              <th className="p-2.5 rounded-tl-xl">حذف</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -5905,37 +6468,45 @@
                                 const wl = computeWalletSummary(st);
                                 return wl.ledgerDesc.map(function (item) {
                                   return {
-                                    studentId: st.id,
-                                    studentName: st.firstName + ' ' + st.lastName,
+                                    student: st,
                                     item: item
                                   };
                                 });
                               })
-                              .map(function (rowObj, idx) {
+                              .map(function (entry) {
                                 return (
-                                  <tr key={rowObj.item.id + '-' + idx} className="border-b border-cream-200">
-                                    <td className="p-2.5 font-extrabold">{rowObj.studentName}</td>
-                                    <td className="p-2.5">{toPersianDigits(rowObj.item.dateTime)}</td>
-                                    <td className="p-2.5 font-bold">{rowObj.item.month}</td>
-                                    <td className="p-2.5 font-bold">{rowObj.item.typeLabel}</td>
-                                    <td className="p-2.5">{rowObj.item.desc}</td>
+                                  <tr key={entry.item.id} className="border-b border-cream-200">
+                                    <td className="p-2.5 font-extrabold">
+                                      {entry.student.firstName} {entry.student.lastName}
+                                    </td>
+                                    <td className="p-2.5">
+                                      {toPersianDigits(entry.item.dateTime)}
+                                    </td>
+                                    <td className="p-2.5 font-bold">{entry.item.month}</td>
+                                    <td className="p-2.5 font-bold">{entry.item.typeLabel}</td>
+                                    <td className="p-2.5">{entry.item.desc}</td>
                                     <td
                                       className={`p-2.5 font-extrabold ${
-                                        rowObj.item.amount >= 0 ? 'text-emerald-700' : 'text-red-700'
+                                        entry.item.amount >= 0
+                                          ? 'text-emerald-700'
+                                          : 'text-red-700'
                                       }`}
                                     >
-                                      {formatMoney(rowObj.item.amount)}
+                                      {formatMoney(entry.item.amount)}
                                     </td>
                                     <td className="p-2.5 font-extrabold">
-                                      {formatMoney(rowObj.item.runningBalance)}
+                                      {formatMoney(entry.item.runningBalance)}
                                     </td>
                                     <td className="p-2.5">
                                       <button
                                         type="button"
                                         onClick={function () {
-                                          handleDeleteWalletHistoryItem(rowObj.studentId, rowObj.item.id);
+                                          handleDeleteWalletHistoryItem(
+                                            entry.student.id,
+                                            entry.item.id
+                                          );
                                         }}
-                                        className="px-2 py-1 rounded-lg bg-red-100 hover:bg-red-200 text-red-800 text-[11px] font-bold cursor-pointer"
+                                        className="px-2 py-1 rounded bg-red-100 hover:bg-red-200 text-red-800 text-[11px] font-bold cursor-pointer"
                                       >
                                         حذف
                                       </button>
@@ -5955,205 +6526,173 @@
                     <h3 className="text-sm sm:text-base font-black text-emerald-950">
                       درخواست‌های هدیه ستاره‌ها
                     </h3>
+                    {(state.giftRequests || []).length === 0 ? (
+                      <p className="text-xs text-gray-500">درخواستی ثبت نشده است.</p>
+                    ) : (
+                      <div className="space-y-3">
+                        {(state.giftRequests || []).map(function (req) {
+                          return (
+                            <div
+                              key={req.id}
+                              className="p-3.5 rounded-2xl bg-cream-50 border border-cream-200 flex flex-wrap items-center justify-between gap-3 text-xs"
+                            >
+                              <div className="space-y-1">
+                                <p className="font-extrabold text-emerald-950">
+                                  {req.studentName} — {req.giftLabel} ({formatNumber(req.totalStars)}{' '}
+                                  ستاره)
+                                </p>
+                                {req.suggestion && (
+                                  <p className="text-gray-700">پیشنهاد: {req.suggestion}</p>
+                                )}
+                                <p className="text-[11px] text-gray-500">
+                                  تماس: {toPersianDigits(req.phone || '')} | تاریخ:{' '}
+                                  {toPersianDigits(req.createdAt)}
+                                </p>
+                              </div>
 
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-right border-collapse text-xs">
-                        <thead>
-                          <tr className="bg-emerald-900 text-white">
-                            <th className="p-2.5 rounded-tr-xl">قرآن‌آموز</th>
-                            <th className="p-2.5">ستاره</th>
-                            <th className="p-2.5">هدیه انتخابی</th>
-                            <th className="p-2.5">پیشنهاد</th>
-                            <th className="p-2.5">اعتبار</th>
-                            <th className="p-2.5">تاریخ</th>
-                            <th className="p-2.5">وضعیت</th>
-                            <th className="p-2.5 rounded-tl-xl">عملیات</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {(state.giftRequests || []).length === 0 ? (
-                            <tr>
-                              <td colSpan="8" className="p-5 text-center text-gray-500">
-                                درخواستی ثبت نشده است.
-                              </td>
-                            </tr>
-                          ) : (
-                            (state.giftRequests || []).map(function (req) {
-                              return (
-                                <tr key={req.id} className="border-b border-cream-200">
-                                  <td className="p-2.5 font-extrabold">{req.studentName}</td>
-                                  <td className="p-2.5 font-bold">
-                                    {formatNumber(req.totalStars)} / {formatNumber(req.threshold)}
-                                  </td>
-                                  <td className="p-2.5 font-bold text-emerald-900">{req.giftLabel}</td>
-                                  <td className="p-2.5">{req.suggestion || '-'}</td>
-                                  <td className="p-2.5 font-bold">
-                                    {req.creditAmount > 0 ? formatMoney(req.creditAmount) : '-'}
-                                  </td>
-                                  <td className="p-2.5">{toPersianDigits(req.createdAt)}</td>
-                                  <td className="p-2.5 font-bold">
-                                    {req.status === 'approved' ? 'تایید شده' : 'در انتظار'}
-                                  </td>
-                                  <td className="p-2.5">
-                                    <div className="flex items-center gap-1.5">
-                                      {req.status !== 'approved' && (
-                                        <button
-                                          type="button"
-                                          onClick={function () {
-                                            handleApproveGiftRequest(req.id);
-                                          }}
-                                          className="px-2.5 py-1 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white text-[11px] font-bold cursor-pointer"
-                                        >
-                                          تایید
-                                        </button>
-                                      )}
-                                      <button
-                                        type="button"
-                                        onClick={function () {
-                                          handleDeleteGiftRequest(req.id);
-                                        }}
-                                        className="px-2.5 py-1 rounded-lg bg-red-100 hover:bg-red-200 text-red-800 text-[11px] font-bold cursor-pointer"
-                                      >
-                                        حذف
-                                      </button>
-                                    </div>
-                                  </td>
-                                </tr>
-                              );
-                            })
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
+                              <div className="flex items-center gap-2">
+                                {req.status === 'approved' ? (
+                                  <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-900 text-[11px] font-extrabold">
+                                    تایید شده
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={function () {
+                                      handleApproveGiftRequest(req.id);
+                                    }}
+                                    className="px-3 py-1.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold cursor-pointer"
+                                  >
+                                    تایید هدیه
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={function () {
+                                    handleDeleteGiftRequest(req.id);
+                                  }}
+                                  className="px-3 py-1.5 rounded-xl bg-red-100 hover:bg-red-200 text-red-800 text-xs font-bold cursor-pointer"
+                                >
+                                  حذف
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
 
                 {state.financeSubTab === 'claims' && (
                   <div className="card-surface rounded-2xl p-4 sm:p-6 space-y-4">
                     <h3 className="text-sm sm:text-base font-black text-emerald-950">
-                      مستندات «پرداخت کردم» ارسال‌شده توسط والدین
+                      گزارش‌های «پرداخت کردم» ثبت‌شده توسط خانواده‌ها
                     </h3>
+                    {(state.paymentClaims || []).length === 0 ? (
+                      <p className="text-xs text-gray-500">گزارش پرداختی ثبت نشده است.</p>
+                    ) : (
+                      <div className="space-y-3">
+                        {(state.paymentClaims || []).map(function (clm) {
+                          return (
+                            <div
+                              key={clm.id}
+                              className="p-3.5 rounded-2xl bg-cream-50 border border-cream-200 flex flex-wrap items-center justify-between gap-3 text-xs"
+                            >
+                              <div className="space-y-1">
+                                <p className="font-extrabold text-emerald-950">
+                                  {clm.studentName} — ماه {clm.month} — مبلغ واریزی:{' '}
+                                  <span className="text-emerald-800">
+                                    {formatMoney(clm.claimedAmount)}
+                                  </span>
+                                </p>
+                                <p className="text-gray-700">
+                                  مبلغ فاکتور: {formatMoney(clm.invoiceAmount)}
+                                  {clm.note ? ' | توضیح: ' + clm.note : ''}
+                                </p>
+                                <p className="text-[11px] text-gray-500">
+                                  تماس: {toPersianDigits(clm.phone || '')} | ثبت:{' '}
+                                  {toPersianDigits(clm.createdAt)}
+                                </p>
+                              </div>
 
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-right border-collapse text-xs">
-                        <thead>
-                          <tr className="bg-emerald-900 text-white">
-                            <th className="p-2.5 rounded-tr-xl">قرآن‌آموز</th>
-                            <th className="p-2.5">ماه</th>
-                            <th className="p-2.5">مبلغ فاکتور / واریزی</th>
-                            <th className="p-2.5">توضیح</th>
-                            <th className="p-2.5">زمان ثبت</th>
-                            <th className="p-2.5">وضعیت</th>
-                            <th className="p-2.5 rounded-tl-xl">بررسی مدیر</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {(state.paymentClaims || []).length === 0 ? (
-                            <tr>
-                              <td colSpan="7" className="p-5 text-center text-gray-500">
-                                گزارش پرداختی از طرف والدین ثبت نشده است.
-                              </td>
-                            </tr>
-                          ) : (
-                            (state.paymentClaims || []).map(function (clm) {
-                              return (
-                                <tr key={clm.id} className="border-b border-cream-200">
-                                  <td className="p-2.5 font-extrabold">
-                                    <div>{clm.studentName}</div>
-                                    <div className="text-[10px] text-gray-500">
-                                      {toPersianDigits(clm.phone || '')}
-                                    </div>
-                                  </td>
-                                  <td className="p-2.5 font-bold">{clm.month}</td>
-                                  <td className="p-2.5">
-                                    <div className="font-black text-emerald-900">
-                                      واریزی: {formatMoney(clm.claimedAmount)}
-                                    </div>
-                                    <div className="text-[10px] text-gray-500">
-                                      فاکتور: {formatMoney(clm.invoiceAmount)}
-                                    </div>
-                                  </td>
-                                  <td className="p-2.5">{clm.note || '-'}</td>
-                                  <td className="p-2.5">{toPersianDigits(clm.createdAt)}</td>
-                                  <td className="p-2.5 font-bold">
-                                    {clm.status === 'approved'
-                                      ? 'تایید و اعمال شده'
-                                      : clm.status === 'rejected'
-                                      ? 'رد شده'
-                                      : 'در انتظار تایید'}
-                                  </td>
-                                  <td className="p-2.5">
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      {clm.status === 'pending' && (
-                                        <>
-                                          <button
-                                            type="button"
-                                            onClick={function () {
-                                              handleApprovePaymentClaim(clm.id);
-                                            }}
-                                            className="px-2.5 py-1 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white text-[11px] font-bold cursor-pointer"
-                                          >
-                                            تایید پرداخت
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={function () {
-                                              handleRejectOrDeletePaymentClaim(clm.id, 'rejected');
-                                            }}
-                                            className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 text-[11px] font-bold cursor-pointer"
-                                          >
-                                            رد
-                                          </button>
-                                        </>
-                                      )}
-                                      <button
-                                        type="button"
-                                        onClick={function () {
-                                          handleRejectOrDeletePaymentClaim(clm.id, 'delete');
-                                        }}
-                                        className="px-2.5 py-1 rounded-lg bg-red-100 hover:bg-red-200 text-red-800 text-[11px] font-bold cursor-pointer"
-                                      >
-                                        حذف
-                                      </button>
-                                    </div>
-                                  </td>
-                                </tr>
-                              );
-                            })
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
+                              <div className="flex items-center gap-2">
+                                {clm.status === 'pending' ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={function () {
+                                        handleApprovePaymentClaim(clm.id);
+                                      }}
+                                      className="px-3 py-1.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold cursor-pointer"
+                                    >
+                                      تایید و اعمال پرداخت
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={function () {
+                                        handleRejectOrDeletePaymentClaim(clm.id, 'rejected');
+                                      }}
+                                      className="px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold cursor-pointer"
+                                    >
+                                      رد
+                                    </button>
+                                  </>
+                                ) : (
+                                  <span
+                                    className={`px-3 py-1 rounded-full text-[11px] font-extrabold ${
+                                      clm.status === 'approved'
+                                        ? 'bg-emerald-100 text-emerald-900'
+                                        : 'bg-red-100 text-red-800'
+                                    }`}
+                                  >
+                                    {clm.status === 'approved' ? 'تایید و اعمال شد' : 'رد شد'}
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={function () {
+                                    handleRejectOrDeletePaymentClaim(clm.id, 'delete');
+                                  }}
+                                  className="px-3 py-1.5 rounded-xl bg-red-100 hover:bg-red-200 text-red-800 text-xs font-bold cursor-pointer"
+                                >
+                                  حذف
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
             )}
 
             {state.activeTab === 'reports' && (
-              <div className="card-surface rounded-2xl p-4 sm:p-6 space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3 no-print">
-                  <div className="flex flex-wrap gap-2">
+              <div className="space-y-5">
+                <div className="card-surface rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 no-print">
+                  <div className="flex flex-wrap items-center gap-2">
                     {[
-                      { id: 'students', label: 'ثبت‌نام و رمز یکتا' },
-                      { id: 'attendance_stars', label: 'حضور و ستاره' },
-                      { id: 'finance', label: 'شهریه' },
-                      { id: 'wallet', label: 'کیف پول' },
-                      { id: 'notes_homeworks', label: 'یادداشت و تکلیف' }
-                    ].map(function (rc) {
+                      { id: 'students', label: 'قرآن‌آموزان' },
+                      { id: 'attendance', label: 'حضور و غیاب' },
+                      { id: 'stars', label: 'ستاره‌ها' },
+                      { id: 'finance', label: 'مالی و شهریه' }
+                    ].map(function (cat) {
                       return (
                         <button
-                          key={rc.id}
+                          key={cat.id}
                           type="button"
                           onClick={function () {
-                            setReportCategory(rc.id);
+                            setReportCategory(cat.id);
                           }}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer ${
-                            reportCategory === rc.id
+                          className={`px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer ${
+                            reportCategory === cat.id
                               ? 'bg-emerald-800 text-white'
                               : 'bg-cream-100 text-emerald-950'
                           }`}
                         >
-                          {rc.label}
+                          {cat.label}
                         </button>
                       );
                     })}
@@ -6163,7 +6702,7 @@
                     <button
                       type="button"
                       onClick={handleExportReportPng}
-                      className="px-3.5 py-1.5 rounded-xl bg-gold-600 hover:bg-gold-700 text-white text-xs font-extrabold cursor-pointer"
+                      className="px-3.5 py-2 rounded-xl bg-gold-600 hover:bg-gold-700 text-white text-xs font-extrabold cursor-pointer"
                     >
                       خروجی PNG
                     </button>
@@ -6172,56 +6711,54 @@
                       onClick={function () {
                         window.print();
                       }}
-                      className="px-3.5 py-1.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold cursor-pointer"
+                      className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-extrabold cursor-pointer"
                     >
-                      چاپ
+                      چاپ / PDF
                     </button>
                   </div>
                 </div>
 
                 {reportCategory === 'finance' && (
-                  <div className="flex flex-wrap gap-2 no-print">
+                  <div className="card-surface rounded-2xl p-3.5 flex flex-wrap items-center gap-2 no-print">
+                    <span className="text-xs font-extrabold text-emerald-950 ml-1">فیلتر مالی:</span>
                     {[
                       { id: 'all', label: 'همه' },
                       { id: 'debtor', label: 'بدهکار' },
-                      { id: 'prior_debt', label: 'بدهی معوق' },
-                      { id: 'settled', label: 'تسویه' },
-                      { id: 'discounted', label: 'تخفیف‌دار' },
-                      { id: 'wallet_used', label: 'استفاده از کیف پول' }
-                    ].map(function (ff) {
+                      { id: 'prior_debt', label: 'دارای بدهی معوقه از ماه قبل' },
+                      { id: 'settled', label: 'تسویه‌شده' },
+                      { id: 'discounted', label: 'دارای تخفیف' },
+                      { id: 'wallet_used', label: 'استفاده‌کننده از کیف پول' }
+                    ].map(function (flt) {
                       return (
                         <button
-                          key={ff.id}
+                          key={flt.id}
                           type="button"
                           onClick={function () {
-                            setFinanceReportFilter(ff.id);
+                            setFinanceReportFilter(flt.id);
                           }}
-                          className={`px-3 py-1 rounded-xl text-xs font-bold cursor-pointer ${
-                            financeReportFilter === ff.id
-                              ? 'bg-amber-700 text-white'
-                              : 'bg-amber-50 text-amber-950 border border-amber-200'
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                            financeReportFilter === flt.id
+                              ? 'bg-emerald-800 text-white'
+                              : 'bg-cream-100 text-emerald-950 hover:bg-cream-200'
                           }`}
                         >
-                          {ff.label}
+                          {flt.label}
                         </button>
                       );
                     })}
                   </div>
                 )}
 
-                <div ref={reportRef} className="bg-white p-4 sm:p-6 rounded-2xl border border-cream-200 space-y-4">
+                <div ref={reportRef} className="card-surface rounded-2xl p-4 sm:p-6 space-y-4">
                   <div className="border-b border-cream-200 pb-3 flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h3 className="text-base font-black text-emerald-950">
-                        خانه قرآن باقیات الصالحات — امامیه فندرسک
-                      </h3>
-                      <p className="text-xs text-gray-600">
-                        سال {toPersianDigits(activeYear)} | ماه مرجع: {state.selectedFinanceMonth}
+                      <h2 className="text-base font-black text-emerald-950">
+                        گزارش — خانه قرآن باقیات الصالحات (امامیه فندرسک)
+                      </h2>
+                      <p className="text-xs text-gray-500">
+                        سال {toPersianDigits(activeYear)} | تاریخ گزارش: {toPersianDigits(getTodayPersianDate(activeYear))}
                       </p>
                     </div>
-                    <span className="text-xs font-bold text-gray-500">
-                      {toPersianDigits(getNowPersianStamp(activeYear))}
-                    </span>
                   </div>
 
                   {reportCategory === 'students' && (
@@ -6229,17 +6766,21 @@
                       <table className="w-full text-right border-collapse text-xs">
                         <thead>
                           <tr className="bg-emerald-900 text-white">
-                            <th className="p-2.5">نام و نام خانوادگی</th>
+                            <th className="p-2.5 rounded-tr-xl">نام و نام خانوادگی</th>
                             <th className="p-2.5">پدر</th>
                             <th className="p-2.5">تماس</th>
-                            <th className="p-2.5">رمز یکتا</th>
                             <th className="p-2.5">وضعیت</th>
                             <th className="p-2.5">تعرفه</th>
+                            <th className="p-2.5 rounded-tl-xl">رمز فردی / خانواده</th>
                           </tr>
                         </thead>
                         <tbody>
                           {state.students.map(function (st) {
-                            const ch = computeChainLedger(st, state.discounts, state.selectedFinanceMonth);
+                            const ch = computeChainLedger(
+                              st,
+                              state.discounts,
+                              state.selectedFinanceMonth
+                            );
                             return (
                               <tr key={st.id} className="border-b border-cream-200">
                                 <td className="p-2.5 font-extrabold">
@@ -6247,16 +6788,13 @@
                                 </td>
                                 <td className="p-2.5">{st.fatherName}</td>
                                 <td className="p-2.5">{toPersianDigits(st.phone)}</td>
-                                <td className="p-2.5 font-mono font-bold">
-                                  {toPersianDigits(st.familyPassword)}
-                                </td>
                                 <td className="p-2.5">
-                                  {st.status === 'withdrawn'
-                                    ? 'انصرافی (' + toPersianDigits(st.withdrawDate || '') + ')'
-                                    : 'فعال'}
+                                  {st.status === 'withdrawn' ? 'انصرافی' : 'فعال'}
                                 </td>
-                                <td className="p-2.5 font-bold">
-                                  {ch.tariff.label} ({formatMoney(ch.tariff.fee)})
+                                <td className="p-2.5">{ch.tariff.label}</td>
+                                <td className="p-2.5 font-mono font-bold">
+                                  {toPersianDigits(st.familyPassword)} /{' '}
+                                  {toPersianDigits(st.familyCode || st.familyPassword)}
                                 </td>
                               </tr>
                             );
@@ -6266,27 +6804,71 @@
                     </div>
                   )}
 
-                  {reportCategory === 'attendance_stars' && (
+                  {reportCategory === 'attendance' && (
                     <div className="overflow-x-auto">
                       <table className="w-full text-right border-collapse text-xs">
                         <thead>
                           <tr className="bg-emerald-900 text-white">
-                            <th className="p-2.5">قرآن‌آموز</th>
-                            <th className="p-2.5">کلاسی</th>
-                            <th className="p-2.5">خارج کلاسی</th>
-                            <th className="p-2.5">جمع ستاره</th>
-                            <th className="p-2.5">حضور / غیبت</th>
+                            <th className="p-2.5 rounded-tr-xl">قرآن‌آموز</th>
+                            <th className="p-2.5">کلاس</th>
+                            <th className="p-2.5">حاضر</th>
+                            <th className="p-2.5">غایب</th>
+                            <th className="p-2.5 rounded-tl-xl">موجه</th>
                           </tr>
                         </thead>
                         <tbody>
                           {state.students.map(function (st) {
+                            const cls = state.classes.find(function (c) {
+                              return c.id === st.classId;
+                            });
                             const vals = Object.values(st.attendance || {});
-                            const presentCnt = vals.filter(function (v) {
+                            const pCnt = vals.filter(function (v) {
                               return v === 'present';
                             }).length;
-                            const absentCnt = vals.filter(function (v) {
+                            const aCnt = vals.filter(function (v) {
                               return v === 'absent';
                             }).length;
+                            const eCnt = vals.filter(function (v) {
+                              return v === 'excused';
+                            }).length;
+                            return (
+                              <tr key={st.id} className="border-b border-cream-200">
+                                <td className="p-2.5 font-extrabold">
+                                  {st.firstName} {st.lastName}
+                                </td>
+                                <td className="p-2.5">{cls ? cls.name : '-'}</td>
+                                <td className="p-2.5 text-emerald-700 font-bold">
+                                  {formatNumber(pCnt)}
+                                </td>
+                                <td className="p-2.5 text-red-700 font-bold">
+                                  {formatNumber(aCnt)}
+                                </td>
+                                <td className="p-2.5 text-amber-700 font-bold">
+                                  {formatNumber(eCnt)}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {reportCategory === 'stars' && (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-right border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-emerald-900 text-white">
+                            <th className="p-2.5 rounded-tr-xl">قرآن‌آموز</th>
+                            <th className="p-2.5">کلاسی</th>
+                            <th className="p-2.5">خارج کلاسی</th>
+                            <th className="p-2.5">جمع ستاره</th>
+                            <th className="p-2.5 rounded-tl-xl">پاداش کیف پول</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {state.students.map(function (st) {
+                            const wl = computeWalletSummary(st);
                             return (
                               <tr key={st.id} className="border-b border-cream-200">
                                 <td className="p-2.5 font-extrabold">
@@ -6297,8 +6879,8 @@
                                 <td className="p-2.5 font-black">
                                   {formatNumber(getTotalStars(st))}
                                 </td>
-                                <td className="p-2.5">
-                                  {formatNumber(presentCnt)} حاضر / {formatNumber(absentCnt)} غایب
+                                <td className="p-2.5 font-bold text-amber-900">
+                                  {formatMoney(wl.rewardBalance)}
                                 </td>
                               </tr>
                             );
@@ -6313,16 +6895,21 @@
                       <table className="w-full text-right border-collapse text-xs">
                         <thead>
                           <tr className="bg-emerald-900 text-white">
-                            <th className="p-2.5">قرآن‌آموز</th>
+                            <th className="p-2.5 rounded-tr-xl">قرآن‌آموز</th>
                             <th className="p-2.5">تخفیف کل</th>
-                            <th className="p-2.5">پرداختی</th>
-                            <th className="p-2.5">کیف پول استفاده‌شده</th>
-                            <th className="p-2.5">مانده بدهی</th>
+                            <th className="p-2.5">پرداختی کل</th>
+                            <th className="p-2.5">کیف پول</th>
+                            <th className="p-2.5 rounded-tl-xl">مانده بدهی</th>
                           </tr>
                         </thead>
                         <tbody>
                           {filteredFinanceReportStudents.map(function (st) {
-                            const ch = computeChainLedger(st, state.discounts, state.selectedFinanceMonth);
+                            const ch = computeChainLedger(
+                              st,
+                              state.discounts,
+                              state.selectedFinanceMonth
+                            );
+                            const wl = computeWalletSummary(st);
                             return (
                               <tr key={st.id} className="border-b border-cream-200">
                                 <td className="p-2.5 font-extrabold">
@@ -6333,9 +6920,13 @@
                                   {formatMoney(ch.totalPaid)}
                                 </td>
                                 <td className="p-2.5 text-blue-800 font-bold">
-                                  {formatMoney(ch.totalWalletApplied)}
+                                  {formatMoney(wl.totalBalance)}
                                 </td>
-                                <td className="p-2.5 text-red-700 font-black">
+                                <td
+                                  className={`p-2.5 font-extrabold ${
+                                    ch.finalDebt > 0 ? 'text-red-700' : 'text-emerald-700'
+                                  }`}
+                                >
                                   {formatMoney(ch.finalDebt)}
                                 </td>
                               </tr>
@@ -6345,71 +6936,15 @@
                       </table>
                     </div>
                   )}
-
-                  {reportCategory === 'wallet' && (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-right border-collapse text-xs">
-                        <thead>
-                          <tr className="bg-slate-800 text-white">
-                            <th className="p-2.5">قرآن‌آموز</th>
-                            <th className="p-2.5">پاداش</th>
-                            <th className="p-2.5">اضافه پرداخت</th>
-                            <th className="p-2.5">اعتبار دستی</th>
-                            <th className="p-2.5">جمع کیف پول</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {state.students.map(function (st) {
-                            const wl = computeWalletSummary(st);
-                            return (
-                              <tr key={st.id} className="border-b border-cream-200">
-                                <td className="p-2.5 font-extrabold">
-                                  {st.firstName} {st.lastName}
-                                </td>
-                                <td className="p-2.5">{formatMoney(wl.rewardBalance)}</td>
-                                <td className="p-2.5">{formatMoney(wl.overpaymentBalance)}</td>
-                                <td className="p-2.5">{formatMoney(wl.manualBalance)}</td>
-                                <td className="p-2.5 font-black text-blue-800">
-                                  {formatMoney(wl.totalBalance)}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-
-                  {reportCategory === 'notes_homeworks' && (
-                    <div className="space-y-3 text-xs">
-                      {state.students.map(function (st) {
-                        const nCount = (st.notes || []).length;
-                        const hCount = (st.homeworks || []).length;
-                        return (
-                          <div
-                            key={st.id}
-                            className="p-3 rounded-xl bg-cream-50 border border-cream-200 flex items-center justify-between"
-                          >
-                            <span className="font-extrabold">
-                              {st.firstName} {st.lastName}
-                            </span>
-                            <span>
-                              {formatNumber(nCount)} یادداشت | {formatNumber(hCount)} تکلیف
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
                 </div>
               </div>
             )}
 
             {state.activeTab === 'settings' && (
               <div className="space-y-6">
-                <form onSubmit={handleSaveSettings} className="card-surface rounded-2xl p-4 sm:p-6 space-y-5">
+                <form onSubmit={handleSaveSettings} className="card-surface rounded-2xl p-4 sm:p-6 space-y-4">
                   <h2 className="text-sm sm:text-base font-black text-emerald-950">
-                    تنظیمات سامانه، سال تحصیلی، کارت و همگام‌سازی شیت
+                    تنظیمات سامانه، سال تحصیلی و اتصال Google Sheets
                   </h2>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -6420,7 +6955,7 @@
                         onChange={function (e) {
                           setAcademicYearInput(e.target.value);
                         }}
-                        className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs font-extrabold"
+                        className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-sm font-extrabold"
                       >
                         {ACADEMIC_YEARS.map(function (yr) {
                           return (
@@ -6439,7 +6974,7 @@
                         onChange={function (e) {
                           setAdminUserInput(e.target.value);
                         }}
-                        className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs"
+                        className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-sm"
                       />
                     </div>
                     <div>
@@ -6450,37 +6985,7 @@
                         onChange={function (e) {
                           setAdminPassInput(e.target.value);
                         }}
-                        className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-cream-200">
-                    <div>
-                      <label className="block text-xs font-bold mb-1">
-                        شماره کارت واریز شهریه (نمایش در فاکتور خانواده)
-                      </label>
-                      <input
-                        type="text"
-                        dir="ltr"
-                        value={cardNumberInput}
-                        onChange={function (e) {
-                          setCardNumberInput(e.target.value);
-                        }}
-                        placeholder="6037-9979-0000-0000"
-                        className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs font-mono text-left"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold mb-1">صاحب کارت (اختیاری)</label>
-                      <input
-                        type="text"
-                        value={cardHolderInput}
-                        onChange={function (e) {
-                          setCardHolderInput(e.target.value);
-                        }}
-                        placeholder="حسین زارع بیدکی"
-                        className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs"
+                        className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-sm"
                       />
                     </div>
                   </div>
@@ -6498,30 +7003,59 @@
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-bold mb-1">لینک صفحه قرآن کریم (اختیاری)</label>
+                      <label className="block text-xs font-bold mb-1">آدرس صفحه قرآن کریم (اختیاری)</label>
                       <input
-                        type="url"
+                        type="text"
                         dir="ltr"
                         value={quranUrlInput}
                         onChange={function (e) {
                           setQuranUrlInput(e.target.value);
                         }}
                         placeholder="https://..."
-                        className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs text-left"
+                        className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-cream-200">
+                    <div>
+                      <label className="block text-xs font-bold mb-1">شماره کارت واریز شهریه (نمایش در فاکتور خانواده)</label>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={cardNumberInput}
+                        onChange={function (e) {
+                          setCardNumberInput(e.target.value);
+                        }}
+                        placeholder="6037-xxxx-xxxx-xxxx"
+                        className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold mb-1">نام صاحب حساب کارت</label>
+                      <input
+                        type="text"
+                        value={cardHolderInput}
+                        onChange={function (e) {
+                          setCardHolderInput(e.target.value);
+                        }}
+                        className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs"
                       />
                     </div>
                   </div>
 
                   <div className="space-y-3 pt-2 border-t border-cream-200">
-                    <label className="block text-xs font-bold">آدرس وب‌اپ Google Apps Script</label>
+                    <label className="block text-xs font-bold mb-1">
+                      آدرس وب‌اپ Google Apps Script (اتصال به Google Sheets)
+                    </label>
                     <input
-                      type="url"
+                      type="text"
                       dir="ltr"
                       value={webAppUrlInput}
                       onChange={function (e) {
                         setWebAppUrlInput(e.target.value);
                       }}
-                      className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs text-left"
+                      className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs font-mono"
                     />
                     <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
                       <input
@@ -6535,10 +7069,34 @@
                     </label>
                   </div>
 
-                  <div className="flex justify-end">
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={function () {
+                        pullFromGoogleSheets(webAppUrlInput, false);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-emerald-100 hover:bg-emerald-200 text-emerald-950 text-xs font-extrabold cursor-pointer"
+                    >
+                      دریافت از شیت
+                    </button>
+                    <button
+                      type="button"
+                      onClick={function () {
+                        pushToGoogleSheets(
+                          Object.assign({}, state, {
+                            sync: Object.assign({}, state.sync, { webAppUrl: webAppUrlInput })
+                          }),
+                          webAppUrlInput,
+                          false
+                        );
+                      }}
+                      className="px-4 py-2 rounded-xl bg-gold-600 hover:bg-gold-700 text-white text-xs font-extrabold cursor-pointer"
+                    >
+                      ارسال به شیت
+                    </button>
                     <button
                       type="submit"
-                      className="px-6 py-2.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs sm:text-sm font-extrabold cursor-pointer"
+                      className="px-6 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold cursor-pointer"
                     >
                       ذخیره تنظیمات
                     </button>
@@ -6556,8 +7114,9 @@
                       onClick={handleDownloadBackupJson}
                       className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold cursor-pointer"
                     >
-                      دانلود فایل پشتیبان
+                      دانلود پشتیبان JSON
                     </button>
+
                     <button
                       type="button"
                       onClick={function () {
@@ -6570,35 +7129,36 @@
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept="application/json,.json"
+                      accept=".json,application/json"
                       onChange={handleUploadBackupFile}
                       className="hidden"
                     />
+
                     <button
                       type="button"
                       onClick={handleResetState}
                       className="px-4 py-2 rounded-xl bg-red-100 hover:bg-red-200 text-red-800 text-xs font-extrabold cursor-pointer"
                     >
-                      بازنشانی کامل
+                      بازنشانی اولیه
                     </button>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-cream-200">
+                  <div className="flex flex-wrap items-center gap-2 pt-2">
                     <input
                       type="text"
                       value={backupLabelInput}
                       onChange={function (e) {
                         setBackupLabelInput(e.target.value);
                       }}
-                      placeholder="عنوان پشتیبان سریع..."
-                      className="px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs flex-1 min-w-[180px]"
+                      placeholder="عنوان پشتیبان سریع"
+                      className="px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs flex-1 min-w-[200px]"
                     />
                     <button
                       type="button"
                       onClick={handleCreateQuickSnapshot}
                       className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-extrabold cursor-pointer"
                     >
-                      ذخیره پشتیبان سریع
+                      ذخیره نسخه سریع
                     </button>
                   </div>
 
@@ -6616,13 +7176,13 @@
                                 ({toPersianDigits(snap.createdAt)})
                               </span>
                             </div>
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-2">
                               <button
                                 type="button"
                                 onClick={function () {
                                   handleRestoreSnapshot(snap);
                                 }}
-                                className="px-2.5 py-1 rounded-lg bg-emerald-800 text-white text-[11px] font-bold cursor-pointer"
+                                className="px-3 py-1 rounded-lg bg-emerald-800 text-white text-[11px] font-bold cursor-pointer"
                               >
                                 بازیابی
                               </button>
@@ -6646,19 +7206,17 @@
             )}
           </main>
 
-          {profileStudent && state.activePortalMode === 'admin' && (
-            <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto no-print">
-              <div className="bg-cream-50 border-2 border-gold-400 rounded-3xl max-w-4xl w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-6 shadow-2xl">
-                <div className="flex items-center justify-between gap-3 border-b border-cream-200 pb-4">
+          {profileStudent && (
+            <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+              <div className="bg-white rounded-3xl border-2 border-gold-400 max-w-2xl w-full p-5 sm:p-6 space-y-5 shadow-2xl my-auto max-h-[90vh] overflow-y-auto">
+                <div className="flex items-center justify-between gap-3 border-b border-cream-200 pb-3">
                   <div>
-                    <h3 className="text-base sm:text-xl font-black text-emerald-950">
-                      پرونده {profileStudent.firstName} {profileStudent.lastName}
+                    <h3 className="text-base sm:text-lg font-black text-emerald-950">
+                      پرونده: {profileStudent.firstName} {profileStudent.lastName}
                     </h3>
-                    <p className="text-xs text-gray-600">
-                      پدر: {profileStudent.fatherName} | تماس: {toPersianDigits(profileStudent.phone)} | رمز یکتا:{' '}
-                      <strong className="font-mono text-amber-900">
-                        {toPersianDigits(profileStudent.familyPassword)}
-                      </strong>
+                    <p className="text-xs text-gray-500">
+                      رمز فردی: <strong className="font-mono">{toPersianDigits(profileStudent.familyPassword)}</strong> | رمز مشترک خانواده:{' '}
+                      <strong className="font-mono">{toPersianDigits(profileStudent.familyCode || profileStudent.familyPassword)}</strong>
                     </p>
                   </div>
                   <button
@@ -6666,28 +7224,42 @@
                     onClick={function () {
                       setProfileStudentId(null);
                     }}
-                    className="px-3.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-xs font-extrabold cursor-pointer"
                   >
                     بستن
                   </button>
                 </div>
 
-                <div className="bg-white rounded-2xl p-4 border border-cream-200 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h4 className="text-sm font-black text-emerald-950">
-                      اطلاعات هویتی و تعرفه قرآن‌آموز
-                    </h4>
+                <div className="bg-amber-50/70 p-3.5 rounded-2xl border border-amber-200 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-amber-950">
+                    مشخصات ورود به پرتال خانواده
+                  </span>
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={function () {
-                        handleSaveStudentProfileDetails(profileStudent.id);
+                        handleCopyCredentialsMessage(profileStudent);
                       }}
-                      className="px-4 py-1.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold cursor-pointer"
+                      className="px-3 py-1.5 rounded-xl bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-xs font-bold cursor-pointer"
                     >
-                      ذخیره تغییرات پرونده
+                      کپی متن مشخصات
+                    </button>
+                    <button
+                      type="button"
+                      onClick={function () {
+                        handleSendCredentialsToStudent(profileStudent.id);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-bold cursor-pointer"
+                    >
+                      ثبت ارسال مشخصات
                     </button>
                   </div>
+                </div>
 
+                <div className="bg-cream-50 p-4 rounded-2xl border border-cream-200 space-y-3">
+                  <h4 className="text-xs sm:text-sm font-black text-emerald-950">
+                    ویرایش اطلاعات پرونده
+                  </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                     <div>
                       <label className="block text-[11px] font-bold mb-1">نام</label>
@@ -6697,7 +7269,7 @@
                         onChange={function (e) {
                           setEditFirstName(e.target.value);
                         }}
-                        className="w-full px-3 py-1.5 rounded-xl bg-cream-50 border border-gray-300 text-xs font-bold"
+                        className="w-full px-3 py-1.5 rounded-xl bg-white border border-gray-300 text-xs"
                       />
                     </div>
                     <div>
@@ -6708,7 +7280,7 @@
                         onChange={function (e) {
                           setEditLastName(e.target.value);
                         }}
-                        className="w-full px-3 py-1.5 rounded-xl bg-cream-50 border border-gray-300 text-xs font-bold"
+                        className="w-full px-3 py-1.5 rounded-xl bg-white border border-gray-300 text-xs"
                       />
                     </div>
                     <div>
@@ -6719,7 +7291,7 @@
                         onChange={function (e) {
                           setEditFatherName(e.target.value);
                         }}
-                        className="w-full px-3 py-1.5 rounded-xl bg-cream-50 border border-gray-300 text-xs font-bold"
+                        className="w-full px-3 py-1.5 rounded-xl bg-white border border-gray-300 text-xs"
                       />
                     </div>
                     <div>
@@ -6730,7 +7302,7 @@
                         onChange={function (e) {
                           setEditPhone(e.target.value);
                         }}
-                        className="w-full px-3 py-1.5 rounded-xl bg-cream-50 border border-gray-300 text-xs font-bold"
+                        className="w-full px-3 py-1.5 rounded-xl bg-white border border-gray-300 text-xs"
                       />
                     </div>
                   </div>
@@ -6743,7 +7315,7 @@
                         onChange={function (e) {
                           setEditClassId(e.target.value);
                         }}
-                        className="w-full px-3 py-1.5 rounded-xl bg-cream-50 border border-gray-300 text-xs font-bold"
+                        className="w-full px-3 py-1.5 rounded-xl bg-white border border-gray-300 text-xs font-bold"
                       >
                         {state.classes.map(function (c) {
                           return (
@@ -6755,9 +7327,9 @@
                       </select>
                     </div>
 
-                    <div className="bg-cream-50 p-2.5 rounded-xl border border-cream-200 space-y-1.5">
+                    <div className="bg-white p-2.5 rounded-xl border border-cream-200 space-y-1.5">
                       <label className="block text-[11px] font-bold">تحت پوشش:</label>
-                      <div className="flex items-center gap-4 text-xs font-bold">
+                      <div className="flex items-center gap-3 text-xs font-bold">
                         <label className="inline-flex items-center gap-1 cursor-pointer">
                           <input
                             type="radio"
@@ -6783,9 +7355,9 @@
                       </div>
                     </div>
 
-                    <div className="bg-cream-50 p-2.5 rounded-xl border border-cream-200 space-y-1.5">
+                    <div className="bg-white p-2.5 rounded-xl border border-cream-200 space-y-1.5">
                       <label className="block text-[11px] font-bold">خواهر / برادر:</label>
-                      <div className="flex items-center gap-4 text-xs font-bold">
+                      <div className="flex items-center gap-3 text-xs font-bold">
                         <label className="inline-flex items-center gap-1 cursor-pointer">
                           <input
                             type="radio"
@@ -6817,42 +7389,56 @@
                             setEditSiblingInfo(e.target.value);
                           }}
                           placeholder="مشخصات خواهر/برادر"
-                          className="w-full px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-xs"
+                          className="w-full px-2 py-1 rounded-lg bg-cream-50 border border-amber-300 text-xs mt-1"
                         />
                       )}
                     </div>
                   </div>
 
-                  <div>
-                    <label className="block text-[11px] font-bold mb-1">طرح تخفیف پرونده</label>
-                    <select
-                      value={editDiscountId}
-                      onChange={function (e) {
-                        setEditDiscountId(e.target.value);
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-bold">طرح تخفیف:</span>
+                      <select
+                        value={editDiscountId}
+                        onChange={function (e) {
+                          setEditDiscountId(e.target.value);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-gray-300 text-xs font-bold"
+                      >
+                        <option value="">بدون تخفیف</option>
+                        {state.discounts.map(function (d) {
+                          return (
+                            <option key={d.id} value={d.id}>
+                              {d.title}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={function () {
+                        handleSaveStudentProfileDetails(profileStudent.id);
                       }}
-                      className="w-full px-3 py-1.5 rounded-xl bg-cream-50 border border-gray-300 text-xs font-bold"
+                      className="px-4 py-1.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold cursor-pointer"
                     >
-                      <option value="">بدون تخفیف</option>
-                      {state.discounts.map(function (d) {
-                        return (
-                          <option key={d.id} value={d.id}>
-                            {d.title} ({formatDiscountSummary(d)})
-                          </option>
-                        );
-                      })}
-                    </select>
+                      ذخیره تغییرات پرونده
+                    </button>
                   </div>
                 </div>
 
-                <div className="bg-white rounded-2xl p-4 border border-cream-200 space-y-3">
-                  <h4 className="text-sm font-black text-emerald-950">یادداشت‌ها</h4>
-                  <div className="flex flex-wrap gap-2">
+                <div className="bg-cream-50 p-4 rounded-2xl border border-cream-200 space-y-3">
+                  <h4 className="text-xs sm:text-sm font-black text-emerald-950">
+                    یادداشت‌های آموزشی و انضباطی
+                  </h4>
+                  <div className="flex flex-wrap items-center gap-2">
                     <select
                       value={noteType}
                       onChange={function (e) {
                         setNoteType(e.target.value);
                       }}
-                      className="px-3 py-1.5 rounded-xl bg-cream-50 border border-gray-300 text-xs font-bold"
+                      className="px-3 py-1.5 rounded-xl bg-white border border-gray-300 text-xs font-bold"
                     >
                       <option value="educational">آموزشی</option>
                       <option value="disciplinary">انضباطی</option>
@@ -6864,52 +7450,51 @@
                         setNoteText(e.target.value);
                       }}
                       placeholder="متن یادداشت..."
-                      className="flex-1 min-w-[200px] px-3 py-1.5 rounded-xl bg-cream-50 border border-gray-300 text-xs"
+                      className="flex-1 min-w-[180px] px-3 py-1.5 rounded-xl bg-white border border-gray-300 text-xs"
                     />
                     <button
                       type="button"
                       onClick={function () {
                         handleAddNote(profileStudent.id);
                       }}
-                      className="px-4 py-1.5 rounded-xl bg-emerald-800 text-white text-xs font-bold cursor-pointer"
+                      className="px-3.5 py-1.5 rounded-xl bg-emerald-800 text-white text-xs font-bold cursor-pointer"
                     >
                       ثبت
                     </button>
                   </div>
-                  <div className="space-y-2">
-                    {(profileStudent.notes || []).map(function (nt) {
-                      return (
-                        <div
-                          key={nt.id}
-                          className="p-2.5 rounded-xl bg-cream-50 border border-cream-200 flex items-center justify-between gap-2 text-xs"
-                        >
-                          <div>
-                            <span className="font-extrabold">
-                              [{nt.type === 'educational' ? 'آموزشی' : 'انضباطی'}]
-                            </span>{' '}
-                            {nt.text}{' '}
-                            <span className="text-[10px] text-gray-500">
-                              ({toPersianDigits(nt.dateTime)})
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={function () {
-                              handleDeleteNote(profileStudent.id, nt.id);
-                            }}
-                            className="px-2 py-0.5 rounded bg-red-100 text-red-800 text-[11px] font-bold cursor-pointer"
-                          >
-                            حذف
-                          </button>
+
+                  {(profileStudent.notes || []).map(function (nt) {
+                    return (
+                      <div
+                        key={nt.id}
+                        className="p-2.5 rounded-xl bg-white border border-cream-200 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div>
+                          <span className="font-bold">
+                            [{nt.type === 'educational' ? 'آموزشی' : 'انضباطی'}]
+                          </span>{' '}
+                          {nt.text}{' '}
+                          <span className="text-[11px] text-gray-400">
+                            ({toPersianDigits(nt.dateTime)})
+                          </span>
                         </div>
-                      );
-                    })}
-                  </div>
+                        <button
+                          type="button"
+                          onClick={function () {
+                            handleDeleteNote(profileStudent.id, nt.id);
+                          }}
+                          className="px-2 py-0.5 rounded bg-red-100 text-red-800 text-[11px] font-bold cursor-pointer"
+                        >
+                          حذف
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
 
-                <div className="bg-white rounded-2xl p-4 border border-cream-200 space-y-3">
-                  <h4 className="text-sm font-black text-emerald-950">تکالیف</h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                <div className="bg-cream-50 p-4 rounded-2xl border border-cream-200 space-y-3">
+                  <h4 className="text-xs sm:text-sm font-black text-emerald-950">تکالیف</h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <input
                       type="text"
                       value={hwTitle}
@@ -6917,7 +7502,7 @@
                         setHwTitle(e.target.value);
                       }}
                       placeholder="عنوان تکلیف"
-                      className="px-3 py-1.5 rounded-xl bg-cream-50 border border-gray-300 text-xs"
+                      className="px-3 py-1.5 rounded-xl bg-white border border-gray-300 text-xs"
                     />
                     <input
                       type="text"
@@ -6926,85 +7511,93 @@
                         setHwDesc(e.target.value);
                       }}
                       placeholder="توضیحات"
-                      className="px-3 py-1.5 rounded-xl bg-cream-50 border border-gray-300 text-xs"
+                      className="px-3 py-1.5 rounded-xl bg-white border border-gray-300 text-xs"
                     />
-                    <select
-                      value={hwMonth}
-                      onChange={function (e) {
-                        setHwMonth(e.target.value);
-                      }}
-                      className="px-3 py-1.5 rounded-xl bg-cream-50 border border-gray-300 text-xs font-bold"
-                    >
-                      {MONTHS.map(function (m) {
-                        return (
-                          <option key={m} value={m}>
-                            {m}
-                          </option>
-                        );
-                      })}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={function () {
-                        handleAddHomework(profileStudent.id);
-                      }}
-                      className="px-4 py-1.5 rounded-xl bg-emerald-800 text-white text-xs font-bold cursor-pointer"
-                    >
-                      ثبت تکلیف
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={hwMonth}
+                        onChange={function (e) {
+                          setHwMonth(e.target.value);
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl bg-white border border-gray-300 text-xs font-bold"
+                      >
+                        {MONTHS.map(function (m) {
+                          return (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          );
+                        })}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={function () {
+                          handleAddHomework(profileStudent.id);
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl bg-emerald-800 text-white text-xs font-bold cursor-pointer"
+                      >
+                        ثبت
+                      </button>
+                    </div>
                   </div>
-                  <div className="space-y-2">
-                    {(profileStudent.homeworks || []).map(function (hw) {
-                      return (
-                        <div
-                          key={hw.id}
-                          className="p-2.5 rounded-xl bg-cream-50 border border-cream-200 flex flex-wrap items-center justify-between gap-2 text-xs"
-                        >
-                          <div>
-                            <span className="font-extrabold">{hw.title}</span> ({hw.month}) —{' '}
-                            {hw.description}
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <select
-                              value={hw.status}
-                              onChange={function (e) {
-                                handleUpdateHomeworkStatus(profileStudent.id, hw.id, e.target.value);
-                              }}
-                              className="px-2 py-1 rounded bg-white border border-gray-300 text-[11px] font-bold"
-                            >
-                              <option value="in_progress">در حال انجام</option>
-                              <option value="done">انجام شده</option>
-                              <option value="followup">پیگیری</option>
-                            </select>
-                            <button
-                              type="button"
-                              onClick={function () {
-                                handleDeleteHomework(profileStudent.id, hw.id);
-                              }}
-                              className="px-2 py-1 rounded bg-red-100 text-red-800 text-[11px] font-bold cursor-pointer"
-                            >
-                              حذف
-                            </button>
-                          </div>
+
+                  {(profileStudent.homeworks || []).map(function (hw) {
+                    return (
+                      <div
+                        key={hw.id}
+                        className="p-2.5 rounded-xl bg-white border border-cream-200 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      >
+                        <div>
+                          <span className="font-extrabold">{hw.title}</span> ({hw.month}) —{' '}
+                          <span className="text-gray-600">{hw.description}</span>
                         </div>
-                      );
-                    })}
-                  </div>
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            value={hw.status}
+                            onChange={function (e) {
+                              handleUpdateHomeworkStatus(
+                                profileStudent.id,
+                                hw.id,
+                                e.target.value
+                              );
+                            }}
+                            className="px-2 py-1 rounded bg-cream-50 border border-gray-300 text-[11px] font-bold"
+                          >
+                            <option value="in_progress">در حال انجام</option>
+                            <option value="done">انجام شده</option>
+                            <option value="followup">نیاز به پیگیری</option>
+                          </select>
+                          <button
+                            type="button"
+                            onClick={function () {
+                              handleDeleteHomework(profileStudent.id, hw.id);
+                            }}
+                            className="px-2 py-1 rounded bg-red-100 text-red-800 text-[11px] font-bold cursor-pointer"
+                          >
+                            حذف
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
 
-                <div className="bg-white rounded-2xl p-4 border border-cream-200 space-y-3">
-                  <h4 className="text-sm font-black text-emerald-950">پیامک</h4>
-                  <div className="flex flex-wrap gap-2">
+                <div className="bg-cream-50 p-4 rounded-2xl border border-cream-200 space-y-3">
+                  <h4 className="text-xs sm:text-sm font-black text-emerald-950">
+                    پیامک و مشخصات کاربری
+                  </h4>
+                  <div className="flex flex-wrap items-center gap-2">
                     <select
                       value={smsTemplateKey}
                       onChange={function (e) {
                         setSmsTemplateKey(e.target.value);
                       }}
-                      className="px-3 py-1.5 rounded-xl bg-cream-50 border border-gray-300 text-xs font-bold"
+                      className="px-3 py-1.5 rounded-xl bg-white border border-gray-300 text-xs font-bold"
                     >
-                      <option value="discount">طرح تخفیف</option>
-                      <option value="tuition">شهریه و کیف پول</option>
-                      <option value="occasion">مناسبتی</option>
+                      <option value="credentials">مشخصات کاربری و رمز ورود</option>
+                      <option value="tuition">یادآوری شهریه و کیف پول</option>
+                      <option value="occasion">پیامک مناسبتی</option>
+                      <option value="discount">اطلاع‌رسانی تخفیف</option>
                     </select>
                     <input
                       type="text"
@@ -7012,125 +7605,97 @@
                       onChange={function (e) {
                         setSmsCustomText(e.target.value);
                       }}
-                      placeholder="متن دلخواه (اختیاری)"
-                      className="flex-1 min-w-[200px] px-3 py-1.5 rounded-xl bg-cream-50 border border-gray-300 text-xs"
+                      placeholder="متن دلخواه (خالی بگذارید تا متن آماده استفاده شود)"
+                      className="flex-1 min-w-[200px] px-3 py-1.5 rounded-xl bg-white border border-gray-300 text-xs"
                     />
                     <button
                       type="button"
                       onClick={function () {
                         handleSendSms(profileStudent.id);
                       }}
-                      className="px-4 py-1.5 rounded-xl bg-gold-600 text-white text-xs font-bold cursor-pointer"
+                      className="px-3.5 py-1.5 rounded-xl bg-gold-600 text-white text-xs font-bold cursor-pointer"
                     >
-                      ارسال
+                      ثبت ارسال
                     </button>
                   </div>
-                  <div className="space-y-2">
-                    {(profileStudent.smsHistory || []).map(function (sItem) {
-                      return (
-                        <div
-                          key={sItem.id}
-                          className="p-2.5 rounded-xl bg-cream-50 border border-cream-200 flex items-center justify-between gap-2 text-xs"
-                        >
-                          <div>
-                            <span className="font-extrabold">{sItem.title}:</span> {sItem.text}{' '}
-                            <span className="text-[10px] text-gray-500">
-                              ({toPersianDigits(sItem.sentAt)})
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={function () {
-                              handleDeleteSmsLog(profileStudent.id, sItem.id);
-                            }}
-                            className="px-2 py-0.5 rounded bg-red-100 text-red-800 text-[11px] font-bold cursor-pointer"
-                          >
-                            حذف
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
 
-                <div className="bg-amber-50/90 rounded-2xl p-4 border border-amber-300 space-y-3">
-                  <h4 className="text-sm font-black text-amber-950">وضعیت عضویت و انصراف</h4>
-                  {profileStudent.status === 'withdrawn' ? (
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div>
-                        <span className="font-extrabold text-amber-950">
-                          انصرافی از {profileStudent.withdrawMonth || 'نامشخص'}
-                        </span>{' '}
-                        — تاریخ: {toPersianDigits(profileStudent.withdrawDate || '')} — علت:{' '}
-                        {profileStudent.withdrawReason || '-'}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={function () {
-                          handleReactivateStudent(profileStudent.id);
-                        }}
-                        className="px-3.5 py-1.5 rounded-xl bg-emerald-800 text-white text-xs font-bold cursor-pointer"
+                  {(profileStudent.smsHistory || []).map(function (item) {
+                    return (
+                      <div
+                        key={item.id}
+                        className="p-2.5 rounded-xl bg-white border border-cream-200 flex items-center justify-between gap-2 text-xs"
                       >
-                        بازگردانی به فعال
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
-                      <div>
-                        <label className="block text-[11px] font-bold mb-1">ماه انصراف</label>
-                        <select
-                          value={withdrawMonthInput}
-                          onChange={function (e) {
-                            setWithdrawMonthInput(e.target.value);
-                          }}
-                          className="w-full px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-xs font-bold"
-                        >
-                          {MONTHS.map(function (m) {
-                            return (
-                              <option key={m} value={m}>
-                                {m}
-                              </option>
-                            );
-                          })}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold mb-1">تاریخ</label>
-                        <input
-                          type="text"
-                          value={withdrawDateInput}
-                          onChange={function (e) {
-                            setWithdrawDateInput(e.target.value);
-                          }}
-                          className="w-full px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold mb-1">علت</label>
-                        <input
-                          type="text"
-                          value={withdrawReasonInput}
-                          onChange={function (e) {
-                            setWithdrawReasonInput(e.target.value);
-                          }}
-                          placeholder="علت انصراف"
-                          className="w-full px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-xs"
-                        />
-                      </div>
-                      <div>
+                        <div className="whitespace-pre-line">
+                          <span className="font-bold">[{item.title}]</span> {item.text}{' '}
+                          <span className="text-[11px] text-gray-400">
+                            ({toPersianDigits(item.sentAt)})
+                          </span>
+                        </div>
                         <button
                           type="button"
                           onClick={function () {
-                            handleWithdrawStudent(profileStudent.id);
+                            handleDeleteSmsLog(profileStudent.id, item.id);
                           }}
-                          className="w-full py-1.5 px-3 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-extrabold cursor-pointer"
+                          className="px-2 py-0.5 rounded bg-red-100 text-red-800 text-[11px] font-bold cursor-pointer shrink-0"
                         >
-                          ثبت انصراف
+                          حذف
                         </button>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })}
                 </div>
+
+                {profileStudent.status !== 'withdrawn' && (
+                  <div className="bg-red-50/70 p-4 rounded-2xl border border-red-200 space-y-3">
+                    <h4 className="text-xs sm:text-sm font-black text-red-900">ثبت انصراف</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <input
+                        type="text"
+                        value={withdrawDateInput}
+                        onChange={function (e) {
+                          setWithdrawDateInput(e.target.value);
+                        }}
+                        placeholder="تاریخ انصراف"
+                        className="px-3 py-1.5 rounded-xl bg-white border border-gray-300 text-xs"
+                      />
+                      <select
+                        value={withdrawMonthInput}
+                        onChange={function (e) {
+                          setWithdrawMonthInput(e.target.value);
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-white border border-gray-300 text-xs font-bold"
+                      >
+                        {MONTHS.map(function (m) {
+                          return (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          );
+                        })}
+                      </select>
+                      <input
+                        type="text"
+                        value={withdrawReasonInput}
+                        onChange={function (e) {
+                          setWithdrawReasonInput(e.target.value);
+                        }}
+                        placeholder="علت انصراف"
+                        className="px-3 py-1.5 rounded-xl bg-white border border-gray-300 text-xs"
+                      />
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={function () {
+                          handleWithdrawStudent(profileStudent.id);
+                        }}
+                        className="px-4 py-1.5 rounded-xl bg-red-700 hover:bg-red-800 text-white text-xs font-extrabold cursor-pointer"
+                      >
+                        ثبت انصراف
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -7138,7 +7703,7 @@
       );
     }
 
-    function RootWrapper() {
+    function RootApp() {
       const [state, setState] = useState(loadInitialState);
       const [snapshots, setSnapshots] = useState(function () {
         try {
@@ -7151,8 +7716,8 @@
 
       return (
         <ErrorBoundary
-          onResetState={function (freshState) {
-            setState(freshState);
+          onResetState={function (fresh) {
+            setState(fresh);
             setSnapshots([]);
           }}
         >
@@ -7167,7 +7732,7 @@
     }
 
     const rootEl = document.getElementById('root');
-    ReactDOM.createRoot(rootEl).render(<RootWrapper />);
+    ReactDOM.createRoot(rootEl).render(<RootApp />);
   </script>
 </body>
 </html>
