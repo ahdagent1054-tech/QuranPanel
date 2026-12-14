@@ -1444,27 +1444,75 @@
         notify(nextStatus === 'rejected' ? 'گزارش پرداخت رد شد.' : 'مورد حذف شد.', 'info');
       }
 
+      const PENDING_SYNC_KEY = 'baghiat_quran_pending_sync_v1';
+      const REVISION_STORAGE_KEY = 'baghiat_quran_revision_v1';
+
+      const serverRevisionRef = useRef(
+        Number(localStorage.getItem(REVISION_STORAGE_KEY) || 0)
+      );
+      const hasPendingChangesRef = useRef(
+        localStorage.getItem(PENDING_SYNC_KEY) === '1'
+      );
+      const isPushingRef = useRef(false);
+
+      function markPendingSync(flag) {
+        hasPendingChangesRef.current = Boolean(flag);
+        try {
+          if (flag) {
+            localStorage.setItem(PENDING_SYNC_KEY, '1');
+          } else {
+            localStorage.removeItem(PENDING_SYNC_KEY);
+          }
+        } catch (e) {}
+      }
+
+      function saveServerRevision(rev) {
+        const num = Number(rev || 0);
+        if (num > 0) {
+          serverRevisionRef.current = num;
+          try {
+            localStorage.setItem(REVISION_STORAGE_KEY, String(num));
+          } catch (e) {}
+        }
+      }
+
       function extractStateFromGasResponse(data) {
         if (!data) return null;
         if (data.ok && data.state && Array.isArray(data.state.students)) {
-          return data.state;
+          return {
+            state: data.state,
+            revision: Number(data.revision || 0)
+          };
         }
         if (Array.isArray(data.students) && Array.isArray(data.classes)) {
-          return data;
+          return { state: data, revision: 0 };
         }
         if (data.data && data.data.state && Array.isArray(data.data.state.students)) {
-          return data.data.state;
+          return {
+            state: data.data.state,
+            revision: Number(data.data.revision || 0)
+          };
         }
         return null;
       }
 
-      async function pullFromGoogleSheets(targetUrl, silent) {
-        const cleanUrl = (targetUrl || '').trim();
+      async function pullFromGoogleSheets(targetUrl, silent, forceApply) {
+        const cleanUrl = (
+          targetUrl ||
+          (state.sync && state.sync.webAppUrl) ||
+          DEFAULT_GAS_WEBAPP_URL
+        ).trim();
         if (!cleanUrl) return;
+
+        if (hasPendingChangesRef.current && !forceApply) {
+          await pushToGoogleSheets(state, cleanUrl, true, false);
+          return;
+        }
+
         try {
           if (!silent) setSyncStatus('syncing');
           const sep = cleanUrl.indexOf('?') >= 0 ? '&' : '?';
-          const res = await fetch(cleanUrl + sep + '_t=' + Date.now(), {
+          const res = await fetch(cleanUrl + sep + 'action=pull&_t=' + Date.now(), {
             method: 'GET',
             redirect: 'follow'
           });
@@ -1472,12 +1520,20 @@
             throw new Error('HTTP ' + res.status);
           }
           const data = await res.json();
-          const cloudState = extractStateFromGasResponse(data);
-          if (cloudState) {
+          const extracted = extractStateFromGasResponse(data);
+
+          if (extracted && extracted.state) {
+            const incomingRev = extracted.revision || 0;
+            if (incomingRev > 0) {
+              saveServerRevision(incomingRev);
+            }
+
             const stamp = getNowPersianStamp(activeYear);
             skipNextAutoPushRef.current = true;
+            markPendingSync(false);
+
             setState(function (prev) {
-              const merged = normalizeLoadedState(cloudState);
+              const merged = normalizeLoadedState(extracted.state);
               return Object.assign({}, merged, {
                 isLoggedIn: prev.isLoggedIn,
                 activePortalMode: prev.activePortalMode,
@@ -1493,7 +1549,7 @@
             setLastSyncStamp(stamp);
             setSyncStatus('online');
             if (!silent) {
-              notify('اطلاعات از Google Sheets دریافت شد.');
+              notify('آخرین اطلاعات با موفقیت از Google Sheets دریافت شد.');
             }
           } else {
             setSyncStatus('online');
@@ -1505,66 +1561,95 @@
           console.warn('خطا در دریافت از Google Sheets:', err);
           setSyncStatus('offline');
           if (!silent) {
-            notify('خطا در دریافت از شیت؛ اطلاعات محلی در دسترس است.', 'error');
+            notify('خطا در دریافت از شیت؛ نسخه کش محلی فعال است.', 'error');
           }
         }
       }
 
-      async function pushToGoogleSheets(stateToSend, targetUrl, silent) {
+      async function pushToGoogleSheets(stateToSend, targetUrl, silent, forceOverwrite) {
         const cleanUrl = (
           targetUrl ||
           (stateToSend && stateToSend.sync && stateToSend.sync.webAppUrl) ||
           DEFAULT_GAS_WEBAPP_URL
         ).trim();
         if (!cleanUrl) return;
+        if (isPushingRef.current) return;
 
+        isPushingRef.current = true;
         try {
           if (!silent) setSyncStatus('syncing');
           const payloadState = Object.assign({}, stateToSend, { isLoggedIn: false });
-          const bodyString = JSON.stringify({ state: payloadState });
+          const bodyString = JSON.stringify({
+            state: payloadState,
+            baseRevision: serverRevisionRef.current || 0,
+            forceOverwrite: Boolean(forceOverwrite),
+            clientLabel: navigator.platform || 'browser'
+          });
 
-          let sent = false;
+          const res = await fetch(cleanUrl, {
+            method: 'POST',
+            redirect: 'follow',
+            headers: {
+              'Content-Type': 'text/plain;charset=utf-8'
+            },
+            body: bodyString
+          });
+
+          if (!res.ok) {
+            throw new Error('HTTP ' + res.status);
+          }
+
+          let resultJson = null;
           try {
-            const corsRes = await fetch(cleanUrl, {
-              method: 'POST',
-              redirect: 'follow',
-              headers: {
-                'Content-Type': 'text/plain;charset=utf-8'
-              },
-              body: bodyString
-            });
-            if (corsRes.ok) {
-              sent = true;
+            resultJson = await res.json();
+          } catch (parseErr) {}
+
+          if (resultJson && resultJson.conflict && resultJson.state) {
+            saveServerRevision(resultJson.serverRevision);
+            if (!silent) {
+              const overwrite = window.confirm(
+                'سیستم دیگری به‌تازگی اطلاعات جدیدتری روی شیت ذخیره کرده است.\n' +
+                'تایید (OK): جایگزینی شیت با اطلاعات فعلی این سیستم\n' +
+                'لغو (Cancel): دریافت آخرین اطلاعات از شیت'
+              );
+              if (overwrite) {
+                isPushingRef.current = false;
+                await pushToGoogleSheets(stateToSend, cleanUrl, silent, true);
+                return;
+              } else {
+                isPushingRef.current = false;
+                await pullFromGoogleSheets(cleanUrl, silent, true);
+                return;
+              }
             }
-          } catch (corsErr) {
-            // fallback for GAS without explicit CORS headers
           }
 
-          if (!sent) {
-            await fetch(cleanUrl, {
-              method: 'POST',
-              mode: 'no-cors',
-              headers: {
-                'Content-Type': 'text/plain;charset=utf-8'
-              },
-              body: bodyString
-            });
+          if (resultJson && resultJson.ok === false && !resultJson.conflict) {
+            throw new Error(resultJson.error || 'GAS error');
           }
 
+          if (resultJson && resultJson.revision) {
+            saveServerRevision(resultJson.revision);
+          }
+
+          markPendingSync(false);
           const stamp = getNowPersianStamp(
             (stateToSend && stateToSend.academicYear) || activeYear
           );
           setLastSyncStamp(stamp);
           setSyncStatus('online');
           if (!silent) {
-            notify('اطلاعات به Google Sheets ارسال شد.');
+            notify('اطلاعات در Google Sheets ذخیره و همگام شد.');
           }
         } catch (err) {
           console.warn('خطا در ارسال به Google Sheets:', err);
+          markPendingSync(true);
           setSyncStatus('offline');
           if (!silent) {
-            notify('ارسال به شیت با خطا مواجه شد.', 'error');
+            notify('ذخیره ابری ناموفق بود؛ تغییرات در صف ارسال ماند تا اینترنت وصل شود.', 'error');
           }
+        } finally {
+          isPushingRef.current = false;
         }
       }
 
@@ -1572,7 +1657,11 @@
         if (hasFetchedCloudRef.current) return;
         hasFetchedCloudRef.current = true;
         const initialUrl = (state.sync && state.sync.webAppUrl) || DEFAULT_GAS_WEBAPP_URL;
-        pullFromGoogleSheets(initialUrl, true);
+        if (hasPendingChangesRef.current) {
+          pushToGoogleSheets(state, initialUrl, true, false);
+        } else {
+          pullFromGoogleSheets(initialUrl, true, false);
+        }
       }, []);
 
       useEffect(
@@ -1589,6 +1678,8 @@
             return;
           }
 
+          markPendingSync(true);
+
           const shouldAutoSync = state.sync ? Boolean(state.sync.autoSync) : true;
           const url = (state.sync && state.sync.webAppUrl) || DEFAULT_GAS_WEBAPP_URL;
           if (!shouldAutoSync || !url) return;
@@ -1597,8 +1688,8 @@
             window.clearTimeout(pushTimerRef.current);
           }
           pushTimerRef.current = window.setTimeout(function () {
-            pushToGoogleSheets(state, url, true);
-          }, 900);
+            pushToGoogleSheets(state, url, true, false);
+          }, 800);
 
           return function () {
             if (pushTimerRef.current) {
@@ -1608,6 +1699,46 @@
         },
         [state]
       );
+
+      useEffect(function () {
+        const url = (state.sync && state.sync.webAppUrl) || DEFAULT_GAS_WEBAPP_URL;
+
+        function handleOnlineOrFocus() {
+          if (hasPendingChangesRef.current) {
+            pushToGoogleSheets(state, url, true, false);
+          } else if (document.visibilityState === 'visible') {
+            pullFromGoogleSheets(url, true, false);
+          }
+        }
+
+        function handleBeforeUnload(e) {
+          if (hasPendingChangesRef.current || isPushingRef.current) {
+            e.preventDefault();
+            e.returnValue = 'تغییراتی در حال ارسال به شیت است.';
+          }
+        }
+
+        window.addEventListener('online', handleOnlineOrFocus);
+        document.addEventListener('visibilitychange', handleOnlineOrFocus);
+        window.addEventListener('beforeunload', handleBeforeUnload);
+
+        const intervalId = window.setInterval(function () {
+          if (document.visibilityState === 'visible') {
+            if (hasPendingChangesRef.current) {
+              pushToGoogleSheets(state, url, true, false);
+            } else {
+              pullFromGoogleSheets(url, true, false);
+            }
+          }
+        }, 45000);
+
+        return function () {
+          window.removeEventListener('online', handleOnlineOrFocus);
+          document.removeEventListener('visibilitychange', handleOnlineOrFocus);
+          window.removeEventListener('beforeunload', handleBeforeUnload);
+          window.clearInterval(intervalId);
+        };
+      }, [state]);
 
       useEffect(
         function () {
