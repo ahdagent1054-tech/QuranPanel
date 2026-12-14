@@ -268,6 +268,68 @@
       return matched.length > 0 ? matched : [student];
     }
 
+    function syncFamilyPasswordsAcrossStudents(studentsList) {
+      if (!Array.isArray(studentsList)) return [];
+      const visited = new Set();
+      const groupCodeMap = new Map();
+      const usedCodes = new Set();
+
+      studentsList.forEach(function (st) {
+        if (visited.has(st.id)) return;
+        const members = findFamilyMembers(st, studentsList);
+        const isFamily = members.length > 1 || Boolean(st.hasSibling) || members.some(function (m) { return Boolean(m.hasSibling); });
+        if (isFamily) {
+          let sharedCode = '';
+          for (let i = 0; i < members.length; i++) {
+            const c = String(members[i].familyCode || '').trim();
+            if (c && !usedCodes.has(c)) {
+              sharedCode = c;
+              break;
+            }
+          }
+          if (!sharedCode) {
+            sharedCode = generateUniqueCode(studentsList, 500000 + groupCodeMap.size * 6133, 'familyCode');
+            while (usedCodes.has(sharedCode)) {
+              sharedCode = String(100000 + Math.floor(Math.random() * 899999));
+            }
+          }
+          usedCodes.add(sharedCode);
+          members.forEach(function (m) {
+            visited.add(m.id);
+            groupCodeMap.set(m.id, { isFamily: true, code: sharedCode });
+          });
+        } else {
+          visited.add(st.id);
+          groupCodeMap.set(st.id, { isFamily: false, code: '' });
+        }
+      });
+
+      const usedIndivPasses = new Set();
+      return studentsList.map(function (st, idx) {
+        const info = groupCodeMap.get(st.id) || { isFamily: false, code: '' };
+        if (info.isFamily) {
+          return Object.assign({}, st, {
+            familyCode: info.code,
+            familyPassword: ''
+          });
+        } else {
+          let pass = String(st.familyPassword || '').trim();
+          if (!pass || usedIndivPasses.has(pass)) {
+            pass = generateUniqueCode(studentsList, 100000 + idx * 7919, 'familyPassword');
+            while (usedIndivPasses.has(pass)) {
+              pass = String(100000 + Math.floor(Math.random() * 899999));
+            }
+          }
+          usedIndivPasses.add(pass);
+          return Object.assign({}, st, {
+            familyPassword: pass,
+            familyCode: ''
+          });
+        }
+      });
+    }
+
+
     function getBaseTariff(student) {
       if (student.isCovered && student.hasSibling) return TARIFFS.coveredAndSibling;
       if (student.isCovered) return TARIFFS.covered;
@@ -739,36 +801,9 @@
         return base;
       }
 
-      const phoneToFamilyCode = new Map();
-      parsed.students.forEach(function (st) {
-        const ph = normalizePhone(st.phone);
-        const fc = String(st.familyCode || '').trim();
-        if (ph && fc && !phoneToFamilyCode.has(ph)) {
-          phoneToFamilyCode.set(ph, fc);
-        }
-      });
-
-      const seenPasswords = new Set();
-      const normalizedStudents = parsed.students.map(function (st, idx) {
-        let pass = String(st.familyPassword || '').trim();
-        if (!pass || seenPasswords.has(pass)) {
-          pass = generateUniqueCode(parsed.students, 100000 + idx * 7919, 'familyPassword');
-        }
-        seenPasswords.add(pass);
-
-        const ph = normalizePhone(st.phone);
-        let famCode = String(st.familyCode || '').trim();
-        if (ph && phoneToFamilyCode.has(ph)) {
-          famCode = phoneToFamilyCode.get(ph);
-        } else if (!famCode) {
-          famCode = generateUniqueCode(parsed.students, 500000 + idx * 6133, 'familyCode');
-          if (ph) phoneToFamilyCode.set(ph, famCode);
-        }
-
+      const rawNormalizedStudents = parsed.students.map(function (st) {
         const curWallet = st.wallet || {};
         return Object.assign({}, st, {
-          familyPassword: pass,
-          familyCode: famCode,
           wallet: {
             rewardNextMonth: Math.max(0, Number(curWallet.rewardNextMonth) || 0),
             rewardTargetMonth: curWallet.rewardTargetMonth || 'دی',
@@ -779,6 +814,7 @@
           }
         });
       });
+      const normalizedStudents = syncFamilyPasswordsAcrossStudents(rawNormalizedStudents);
 
       const resolvedYear =
         parsed.academicYear && ACADEMIC_YEARS.indexOf(String(parsed.academicYear)) >= 0
@@ -970,6 +1006,7 @@
       const [discMonthlyAmt, setDiscMonthlyAmt] = useState('50000');
       const [discCalcMode, setDiscCalcMode] = useState('amount');
       const [discMonths, setDiscMonths] = useState(['آذر', 'دی', 'بهمن', 'اسفند']);
+      const [isDiscountFormOpen, setIsDiscountFormOpen] = useState(false);
 
       const [profileStudentId, setProfileStudentId] = useState(null);
       const [editFirstName, setEditFirstName] = useState('');
@@ -1412,7 +1449,7 @@
             return m.firstName + ' ' + m.lastName;
           })
           .join(' و ');
-        const famCode = String(student.familyCode || student.familyPassword || '').trim();
+        const famCode = String(student.familyCode || '').trim();
         const indivPass = String(student.familyPassword || '').trim();
         const portalLink =
           typeof window !== 'undefined' && window.location && window.location.href
@@ -1421,7 +1458,7 @@
 
         const passLine = isFamilyAccount
           ? 'رمز مشترک خانواده (' + memberNames + '): ' + toPersianDigits(famCode)
-          : 'رمز ورود: ' + toPersianDigits(indivPass);
+          : 'رمز ورود فردی: ' + toPersianDigits(indivPass);
 
         return (
           'مشخصات ورود به پرتال خانواده خانه قرآن باقیات الصالحات (امامیه فندرسک):\n' +
@@ -1478,26 +1515,10 @@
             document.execCommand('copy');
             document.body.removeChild(ta);
           }
-        } catch (e) {}
-
-        const logItem = {
-          id: 'sms-cred-' + Date.now(),
-          title: 'کپی و ارسال مشخصات کاربری',
-          text: msgText,
-          sentAt: getNowPersianStamp(activeYear)
-        };
-
-        setState(function (prev) {
-          return Object.assign({}, prev, {
-            students: prev.students.map(function (s) {
-              if (s.id !== studentId) return s;
-              return Object.assign({}, s, {
-                smsHistory: [logItem].concat(s.smsHistory || [])
-              });
-            })
-          });
-        });
-        notify('مشخصات ' + st.firstName + ' ' + st.lastName + ' کپی و در سوابق ارسال ثبت شد.');
+          notify('مشخصات ' + st.firstName + ' ' + st.lastName + ' در کلیپ‌بورد کپی شد.');
+        } catch (e) {
+          notify('کپی متن انجام نشد.', 'error');
+        }
       }
 
       function openStudentProfileModal(st) {
@@ -1527,31 +1548,22 @@
         }
 
         setState(function (prev) {
-          const cleanPhone = normalizePhone(editPhone.trim());
-          const siblingPeer = prev.students.find(function (other) {
-            return other.id !== studentId && cleanPhone && normalizePhone(other.phone) === cleanPhone;
+          const updatedList = prev.students.map(function (st) {
+            if (st.id !== studentId) return st;
+            return Object.assign({}, st, {
+              firstName: editFirstName.trim(),
+              lastName: editLastName.trim(),
+              fatherName: editFatherName.trim(),
+              phone: editPhone.trim(),
+              classId: editClassId || st.classId,
+              isCovered: Boolean(editIsCovered),
+              hasSibling: Boolean(editHasSibling),
+              siblingInfo: editHasSibling ? editSiblingInfo.trim() : '',
+              discountId: editDiscountId || ''
+            });
           });
-
           return Object.assign({}, prev, {
-            students: prev.students.map(function (st) {
-              if (st.id !== studentId) return st;
-              const resolvedFamilyCode =
-                (siblingPeer && siblingPeer.familyCode) ||
-                st.familyCode ||
-                generateUniqueCode(prev.students, Date.now(), 'familyCode');
-              return Object.assign({}, st, {
-                firstName: editFirstName.trim(),
-                lastName: editLastName.trim(),
-                fatherName: editFatherName.trim(),
-                phone: editPhone.trim(),
-                familyCode: resolvedFamilyCode,
-                classId: editClassId || st.classId,
-                isCovered: Boolean(editIsCovered),
-                hasSibling: Boolean(editHasSibling),
-                siblingInfo: editHasSibling ? editSiblingInfo.trim() : '',
-                discountId: editDiscountId || ''
-              });
-            })
+            students: syncFamilyPasswordsAcrossStudents(updatedList)
           });
         });
         notify('مشخصات قرآن‌آموز ذخیره شد.');
@@ -2199,14 +2211,19 @@
           return;
         }
 
+        const members = findFamilyMembers(targetStudent, state.students);
+        const isFamilyAccount = members.length > 1 || Boolean(targetStudent.hasSibling);
         const indivPass = String(targetStudent.familyPassword || '').trim();
         const famPass = String(targetStudent.familyCode || '').trim();
         const entered = (familyPassInput || '').trim();
         if (!entered) {
-          notify('رمز یکتای قرآن‌آموز یا رمز خانواده را وارد کنید.', 'error');
+          notify(isFamilyAccount ? 'رمز مشترک خانواده را وارد کنید.' : 'رمز ورود فردی را وارد کنید.', 'error');
           return;
         }
-        if (entered !== indivPass && (!famPass || entered !== famPass)) {
+        const validPass = isFamilyAccount
+          ? (famPass && entered === famPass)
+          : (indivPass && entered === indivPass);
+        if (!validPass) {
           notify('رمز عبور وارد شده صحیح نیست.', 'error');
           return;
         }
@@ -2538,16 +2555,6 @@
           return;
         }
 
-        const cleanPhone = normalizePhone(regPhone.trim());
-        const existingFamilyPeer = state.students.find(function (st) {
-          return cleanPhone && normalizePhone(st.phone) === cleanPhone;
-        });
-
-        const uniquePass = generateUniqueCode(state.students, Date.now(), 'familyPassword');
-        const sharedFamilyCode =
-          (existingFamilyPeer && existingFamilyPeer.familyCode) ||
-          generateUniqueCode(state.students, Date.now() + 337, 'familyCode');
-
         const newId = 'st-' + Date.now();
         const targetClass = regClassId || (state.classes[0] ? state.classes[0].id : '');
         const initialPayments = {};
@@ -2561,7 +2568,7 @@
           };
         });
 
-        const newStudent = {
+        const rawNewStudent = {
           id: newId,
           firstName: regFirstName.trim(),
           lastName: regLastName.trim(),
@@ -2576,8 +2583,8 @@
           withdrawDate: '',
           withdrawMonth: '',
           withdrawReason: '',
-          familyPassword: uniquePass,
-          familyCode: sharedFamilyCode,
+          familyPassword: '',
+          familyCode: '',
           classStars: 0,
           extraStars: 0,
           payments: initialPayments,
@@ -2595,9 +2602,12 @@
           smsHistory: []
         };
 
+        const nextSyncedList = syncFamilyPasswordsAcrossStudents([rawNewStudent].concat(state.students));
+        const createdSynced = nextSyncedList.find(function (s) { return s.id === newId; }) || rawNewStudent;
+
         setState(function (prev) {
           return Object.assign({}, prev, {
-            students: [newStudent].concat(prev.students),
+            students: syncFamilyPasswordsAcrossStudents([rawNewStudent].concat(prev.students)),
             isRegFormOpen: false
           });
         });
@@ -2611,10 +2621,9 @@
         setRegSiblingInfo('');
         setRegDiscountId('');
         notify(
-          'ثبت‌نام انجام شد. رمز فردی: ' +
-            toPersianDigits(uniquePass) +
-            ' | رمز خانواده: ' +
-            toPersianDigits(sharedFamilyCode)
+          createdSynced.familyCode
+            ? 'ثبت‌نام انجام شد. رمز مشترک خانواده: ' + toPersianDigits(createdSynced.familyCode)
+            : 'ثبت‌نام انجام شد. رمز ورود فردی: ' + toPersianDigits(createdSynced.familyPassword)
         );
       }
 
@@ -2630,17 +2639,17 @@
           const target = prev.students.find(function (s) {
             return s.id === studentId;
           });
-          const targetPhone = target ? normalizePhone(target.phone) : '';
+          const famIds = target
+            ? findFamilyMembers(target, prev.students).map(function (m) { return m.id; })
+            : [studentId];
 
           return Object.assign({}, prev, {
             students: prev.students.map(function (st) {
-              if (isFamilyMode && targetPhone && normalizePhone(st.phone) === targetPhone) {
-                return Object.assign({}, st, { familyCode: nextCode });
+              if (isFamilyMode && famIds.indexOf(st.id) >= 0) {
+                return Object.assign({}, st, { familyCode: nextCode, familyPassword: '' });
               }
-              if (st.id === studentId) {
-                return isFamilyMode
-                  ? Object.assign({}, st, { familyCode: nextCode })
-                  : Object.assign({}, st, { familyPassword: nextCode });
+              if (!isFamilyMode && st.id === studentId) {
+                return Object.assign({}, st, { familyPassword: nextCode, familyCode: '' });
               }
               return st;
             })
@@ -2709,6 +2718,22 @@
           });
         });
         notify('طرح تخفیف حذف شد.');
+      }
+
+      function handleApplyDiscountToAll(discId) {
+        const targetDisc = (state.discounts || []).find(function (d) {
+          return d.id === discId;
+        });
+        if (!targetDisc) return;
+        setState(function (prev) {
+          return Object.assign({}, prev, {
+            students: prev.students.map(function (st) {
+              if (st.status === 'withdrawn') return st;
+              return Object.assign({}, st, { discountId: discId });
+            })
+          });
+        });
+        notify('طرح «' + targetDisc.title + '» برای همه قرآن‌آموزان فعال اعمال شد.');
       }
 
       function handleChangeStudentDiscount(studentId, newDiscId) {
@@ -5421,11 +5446,29 @@
                   )}
                 </div>
 
-                <div className="card-surface rounded-2xl p-4 sm:p-6 space-y-4">
-                  <h3 className="text-sm sm:text-base font-black text-emerald-950">
-                    طرح‌های تخفیف
-                  </h3>
-                  <form onSubmit={handleCreateDiscount} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+                <div className="card-surface rounded-2xl overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={function () {
+                      setIsDiscountFormOpen(function (prev) { return !prev; });
+                    }}
+                    className="w-full px-4 sm:px-6 py-4 flex items-center justify-between gap-3 bg-amber-50/70 hover:bg-amber-100/70 transition text-right cursor-pointer"
+                  >
+                    <div>
+                      <h3 className="text-sm sm:text-base font-black text-emerald-950">
+                        طرح‌های تخفیف
+                      </h3>
+                      <p className="text-[11px] text-gray-600 mt-0.5">
+                        ثبت طرح تخفیف جدید یا اعمال طرح‌های موجود برای همه قرآن‌آموزان
+                      </p>
+                    </div>
+                    <span className="px-3 py-1.5 rounded-xl bg-gold-600 text-white text-xs font-extrabold shrink-0">
+                      {isDiscountFormOpen ? 'بستن' : 'ثبت طرح جدید'}
+                    </span>
+                  </button>
+
+                  {isDiscountFormOpen && (
+                  <form onSubmit={handleCreateDiscount} className="p-4 sm:p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end border-t border-cream-200">
                     <div>
                       <label className="block text-xs font-bold mb-1">عنوان</label>
                       <input
@@ -5528,8 +5571,9 @@
                       </button>
                     </div>
                   </form>
+                  )}
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
+                  <div className="p-4 sm:p-6 pt-3 grid grid-cols-1 md:grid-cols-2 gap-3 border-t border-cream-200">
                     {state.discounts.map(function (d) {
                       const pct = Math.max(0, Math.min(100, Number(d.discountPercent) || 0));
                       return (
@@ -5543,15 +5587,26 @@
                               {d.periodText} | {toPersianDigits(pct)}٪ | {formatMoney(d.monthlyAmount)}
                             </p>
                           </div>
-                          <button
-                            type="button"
-                            onClick={function () {
-                              handleDeleteDiscount(d.id);
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg bg-red-100 hover:bg-red-200 text-red-800 text-xs font-bold cursor-pointer"
-                          >
-                            حذف
-                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={function () {
+                                handleApplyDiscountToAll(d.id);
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-bold cursor-pointer"
+                            >
+                              اعمال برای همه
+                            </button>
+                            <button
+                              type="button"
+                              onClick={function () {
+                                handleDeleteDiscount(d.id);
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-red-100 hover:bg-red-200 text-red-800 text-xs font-bold cursor-pointer"
+                            >
+                              حذف
+                            </button>
+                          </div>
                         </div>
                       );
                     })}
@@ -5650,36 +5705,39 @@
                                   </div>
                                 </td>
                                 <td className="p-2.5 space-y-1">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="text-[10px] text-gray-600">فردی:</span>
-                                    <span className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-950 font-mono font-black text-xs">
-                                      {toPersianDigits(st.familyPassword)}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={function () {
-                                        handleRegenerateUniquePassword(st.id, 'individual');
-                                      }}
-                                      className="px-1.5 py-0.5 rounded bg-gray-100 hover:bg-gray-200 text-gray-700 text-[10px] font-bold cursor-pointer"
-                                    >
-                                      جدید
-                                    </button>
-                                  </div>
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="text-[10px] text-gray-600">خانواده:</span>
-                                    <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-950 font-mono font-black text-xs">
-                                      {toPersianDigits(st.familyCode || st.familyPassword)}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={function () {
-                                        handleRegenerateUniquePassword(st.id, 'family');
-                                      }}
-                                      className="px-1.5 py-0.5 rounded bg-gray-100 hover:bg-gray-200 text-gray-700 text-[10px] font-bold cursor-pointer"
-                                    >
-                                      جدید
-                                    </button>
-                                  </div>
+                                  {members.length > 1 || st.hasSibling ? (
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="text-[10px] text-gray-600">خانواده:</span>
+                                      <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-950 font-mono font-black text-xs">
+                                        {toPersianDigits(st.familyCode)}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={function () {
+                                          handleRegenerateUniquePassword(st.id, 'family');
+                                        }}
+                                        className="px-1.5 py-0.5 rounded bg-gray-100 hover:bg-gray-200 text-gray-700 text-[10px] font-bold cursor-pointer"
+                                      >
+                                        جدید
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="text-[10px] text-gray-600">فردی:</span>
+                                      <span className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-950 font-mono font-black text-xs">
+                                        {toPersianDigits(st.familyPassword)}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={function () {
+                                          handleRegenerateUniquePassword(st.id, 'individual');
+                                        }}
+                                        className="px-1.5 py-0.5 rounded bg-gray-100 hover:bg-gray-200 text-gray-700 text-[10px] font-bold cursor-pointer"
+                                      >
+                                        جدید
+                                      </button>
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="p-2.5">
                                   <div className="font-bold">{ch.tariff.label}</div>
@@ -5723,7 +5781,7 @@
                                       }}
                                       className="px-2.5 py-1 rounded-lg bg-gold-600 hover:bg-gold-700 text-white text-[11px] font-bold cursor-pointer"
                                     >
-                                      کپی و ارسال مشخصات
+                                      کپی مشخصات
                                     </button>
                                     {st.status === 'withdrawn' ? (
                                       <button
@@ -6570,13 +6628,17 @@
                       )}
                     </div>
 
-                    {(state.paymentClaims || []).length > 0 && (
-                      <div className="card-surface rounded-2xl p-4 sm:p-6 space-y-3 border-2 border-gold-300">
-                        <div className="flex items-center justify-between gap-2">
-                          <h3 className="text-sm sm:text-base font-black text-emerald-950">
-                            گزارش‌های «پرداخت کردم» خانواده‌ها ({formatNumber(pendingClaimsCount)} در انتظار تایید)
-                          </h3>
-                        </div>
+                    <div className="card-surface rounded-2xl p-4 sm:p-6 space-y-3 border-2 border-gold-300">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-sm sm:text-base font-black text-emerald-950">
+                          تایید پرداخت شهریه و گزارش‌های «پرداخت کردم» خانواده‌ها ({formatNumber(pendingClaimsCount)} در انتظار تایید)
+                        </h3>
+                      </div>
+                      {(state.paymentClaims || []).length === 0 ? (
+                        <p className="text-xs text-gray-500 bg-cream-50 p-3 rounded-xl border border-cream-200">
+                          در حال حاضر گزارش پرداخت جدیدی در انتظار تایید نیست. به محض ثبت «پرداخت کردم» توسط خانواده‌ها، دکمه‌های تایید پرداخت در اینجا نمایش داده می‌شوند.
+                        </p>
+                      ) : (
                         <div className="space-y-2.5">
                           {(state.paymentClaims || []).map(function (clm) {
                             const stBadge =
@@ -6652,8 +6714,8 @@
                             );
                           })}
                         </div>
-                      </div>
-                    )}
+                      )}
+                    </div>
 
                     <div className="card-surface rounded-2xl p-4 sm:p-6 space-y-4">
                       <h3 className="text-sm sm:text-base font-black text-emerald-950">
@@ -6826,13 +6888,16 @@
                         </table>
                       </div>
                     </div>
-                  </div>
 
-                  {(state.giftRequests || []).length > 0 && (
                     <div className="card-surface rounded-2xl p-4 sm:p-6 space-y-3 border-2 border-gold-300">
                       <h3 className="text-sm sm:text-base font-black text-emerald-950">
                         تایید هدایای انتخاب‌شده توسط قرآن‌آموزان
                       </h3>
+                      {(state.giftRequests || []).length === 0 ? (
+                        <p className="text-xs text-gray-500 bg-cream-50 p-3 rounded-xl border border-cream-200">
+                          در حال حاضر درخواست هدیه‌ای در انتظار تایید نیست. با ثبت انتخاب هدیه در پرتال قرآن‌آموز، دکمه تایید هدیه در اینجا فعال می‌شود.
+                        </p>
+                      ) : (
                       <div className="space-y-2">
                         {(state.giftRequests || []).map(function (req) {
                           return (
@@ -6886,8 +6951,9 @@
                           );
                         })}
                       </div>
+                      )}
                     </div>
-                  )}
+                  </div>
                 ) : (
                   <div className="card-surface rounded-2xl p-4 sm:p-6 space-y-5">
                     <h3 className="text-sm sm:text-base font-black text-emerald-950">
@@ -7633,8 +7699,9 @@
                       پرونده کامل: {profileStudent.firstName} {profileStudent.lastName}
                     </h3>
                     <p className="text-xs text-gray-600">
-                      رمز فردی: {toPersianDigits(profileStudent.familyPassword)} | رمز خانواده:{' '}
-                      {toPersianDigits(profileStudent.familyCode || profileStudent.familyPassword)}
+                      {profileStudent.familyCode
+                        ? 'رمز مشترک خانواده: ' + toPersianDigits(profileStudent.familyCode)
+                        : 'رمز ورود فردی: ' + toPersianDigits(profileStudent.familyPassword)}
                     </p>
                   </div>
                   <button
