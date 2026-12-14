@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
   <script>
     tailwind.config = {
       theme: {
@@ -66,6 +67,19 @@
       border: 1px solid #e7decb;
       box-shadow: 0 6px 24px -8px rgba(6, 78, 59, 0.08);
     }
+    .sticky-session-head th {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .sticky-student-col {
+      position: sticky;
+      right: 0;
+      z-index: 15;
+    }
+    .sticky-session-head th.sticky-student-col {
+      z-index: 30;
+    }
     @media print {
       .no-print {
         display: none !important;
@@ -85,9 +99,6 @@
   <script type="text/babel">
     const { useState, useEffect, useMemo, useRef } = React;
 
-    // =========================================================================
-    // ثابت‌ها، آدرس Google Apps Script و ابزارهای تاریخ شمسی و فرمت اعداد
-    // =========================================================================
     const DEFAULT_GAS_WEBAPP_URL =
       'https://script.google.com/macros/s/AKfycbyetXBByERuUMCN_ZntIY8Q3VVJqI18hxgfOeb_vj6Vcf1WBX-gftsS3H9nAfJzd8cu/exec';
 
@@ -256,7 +267,6 @@
       return parts.join(' | ');
     }
 
-    // محاسبه زنجیره شهریه فقط تا ماه فعال مشخص‌شده (بدون احتساب ماه‌های نیامده)
     function computeChainLedger(student, discounts, upToMonth) {
       const tariff = getBaseTariff(student);
       const limitIdx =
@@ -284,6 +294,7 @@
         const paymentObj = (student.payments && student.payments[month]) || {
           paid: 0,
           walletApplied: 0,
+          overpaymentFromMonth: 0,
           method: '-',
           date: '-'
         };
@@ -304,6 +315,7 @@
           cashPaid: cashPaid,
           walletApplied: walletApplied,
           paidAmount: totalSettled,
+          overpaymentFromMonth: Math.max(0, Number(paymentObj.overpaymentFromMonth) || 0),
           method: paymentObj.method || '-',
           date: paymentObj.date || '-',
           closingDebt: closingDebt,
@@ -381,9 +393,6 @@
       };
     }
 
-    // =========================================================================
-    // داده‌های اولیه نمونه
-    // =========================================================================
     const INITIAL_STATE = {
       isLoggedIn: false,
       activePortalMode: 'admin',
@@ -399,6 +408,11 @@
       selectedFinanceMonth: 'آذر',
       financeSubTab: 'tuition',
       walletFilterStudentId: 'all',
+
+      quranResource: {
+        title: 'صفحه قرآن کریم',
+        url: ''
+      },
 
       sync: {
         webAppUrl: DEFAULT_GAS_WEBAPP_URL,
@@ -471,10 +485,10 @@
           classStars: 12,
           extraStars: 5,
           payments: {
-            'آذر': { paid: 400000, walletApplied: 0, method: 'کارت به کارت', date: '۱۴۰۵/۰۹/۰۵' },
-            'دی': { paid: 0, walletApplied: 0, method: '-', date: '-' },
-            'بهمن': { paid: 0, walletApplied: 0, method: '-', date: '-' },
-            'اسفند': { paid: 0, walletApplied: 0, method: '-', date: '-' }
+            'آذر': { paid: 400000, walletApplied: 0, overpaymentFromMonth: 50000, method: 'کارت به کارت', date: '۱۴۰۵/۰۹/۰۵' },
+            'دی': { paid: 0, walletApplied: 0, overpaymentFromMonth: 0, method: '-', date: '-' },
+            'بهمن': { paid: 0, walletApplied: 0, overpaymentFromMonth: 0, method: '-', date: '-' },
+            'اسفند': { paid: 0, walletApplied: 0, overpaymentFromMonth: 0, method: '-', date: '-' }
           },
           wallet: {
             rewardNextMonth: 25000,
@@ -556,10 +570,10 @@
           classStars: 6,
           extraStars: 2,
           payments: {
-            'آذر': { paid: 100000, walletApplied: 0, method: 'نقدی', date: '۱۴۰۵/۰۹/۰۶' },
-            'دی': { paid: 0, walletApplied: 0, method: '-', date: '-' },
-            'بهمن': { paid: 0, walletApplied: 0, method: '-', date: '-' },
-            'اسفند': { paid: 0, walletApplied: 0, method: '-', date: '-' }
+            'آذر': { paid: 100000, walletApplied: 0, overpaymentFromMonth: 0, method: 'نقدی', date: '۱۴۰۵/۰۹/۰۶' },
+            'دی': { paid: 0, walletApplied: 0, overpaymentFromMonth: 0, method: '-', date: '-' },
+            'بهمن': { paid: 0, walletApplied: 0, overpaymentFromMonth: 0, method: '-', date: '-' },
+            'اسفند': { paid: 0, walletApplied: 0, overpaymentFromMonth: 0, method: '-', date: '-' }
           },
           wallet: {
             rewardNextMonth: 15000,
@@ -607,10 +621,10 @@
           classStars: 15,
           extraStars: 7,
           payments: {
-            'آذر': { paid: 120000, walletApplied: 0, method: 'کارت به کارت', date: '۱۴۰۵/۰۹/۰۷' },
-            'دی': { paid: 0, walletApplied: 0, method: '-', date: '-' },
-            'بهمن': { paid: 0, walletApplied: 0, method: '-', date: '-' },
-            'اسفند': { paid: 0, walletApplied: 0, method: '-', date: '-' }
+            'آذر': { paid: 120000, walletApplied: 0, overpaymentFromMonth: 0, method: 'کارت به کارت', date: '۱۴۰۵/۰۹/۰۷' },
+            'دی': { paid: 0, walletApplied: 0, overpaymentFromMonth: 0, method: '-', date: '-' },
+            'بهمن': { paid: 0, walletApplied: 0, overpaymentFromMonth: 0, method: '-', date: '-' },
+            'اسفند': { paid: 0, walletApplied: 0, overpaymentFromMonth: 0, method: '-', date: '-' }
           },
           wallet: {
             rewardNextMonth: 30000,
@@ -682,6 +696,7 @@
         isLoggedIn: false,
         giftStarThreshold: Math.max(1, Number(parsed.giftStarThreshold) || 10),
         giftRequests: Array.isArray(parsed.giftRequests) ? parsed.giftRequests : [],
+        quranResource: Object.assign({}, base.quranResource, parsed.quranResource || {}),
         students: normalizedStudents,
         auth: Object.assign({}, base.auth, parsed.auth || {}),
         sync: Object.assign({}, base.sync, parsed.sync || {}, {
@@ -789,9 +804,6 @@
       );
     }
 
-    // =========================================================================
-    // کامپوننت اصلی سامانه
-    // =========================================================================
     function QuranAcademyApp() {
       const [state, setState] = useState(loadInitialState);
       const [toast, setToast] = useState(null);
@@ -801,18 +813,17 @@
       const hasFetchedCloudRef = useRef(false);
       const skipNextAutoPushRef = useRef(false);
       const pushTimerRef = useRef(null);
+      const reportRef = useRef(null);
 
       const [loginUsername, setLoginUsername] = useState('');
       const [loginPassword, setLoginPassword] = useState('');
       const [familySelectedId, setFamilySelectedId] = useState(state.activeFamilyStudentId || 'st-1');
       const [familyPassInput, setFamilyPassInput] = useState('');
 
-      // فرم انتخاب هدیه در پرتال خانواده
       const [selectedGiftOption, setSelectedGiftOption] = useState('stationery');
       const [giftSuggestionText, setGiftSuggestionText] = useState('');
       const [includeCreditWithQuranGift, setIncludeCreditWithQuranGift] = useState(false);
 
-      // فرم ثبت‌نام جدید
       const [regFirstName, setRegFirstName] = useState('');
       const [regLastName, setRegLastName] = useState('');
       const [regFatherName, setRegFatherName] = useState('');
@@ -823,7 +834,6 @@
       const [regSiblingInfo, setRegSiblingInfo] = useState('');
       const [regDiscountId, setRegDiscountId] = useState('');
 
-      // فرم ایجاد طرح تخفیف
       const [discTitle, setDiscTitle] = useState('');
       const [discPeriod, setDiscPeriod] = useState('۲۰ آذر تا ۲۰ اسفند');
       const [discPercent, setDiscPercent] = useState('10');
@@ -831,7 +841,6 @@
       const [discCalcMode, setDiscCalcMode] = useState('amount');
       const [discMonths, setDiscMonths] = useState(['آذر', 'دی', 'بهمن', 'اسفند']);
 
-      // مودال پرونده قرآن‌آموز و فرم ویرایش مشخصات
       const [profileStudentId, setProfileStudentId] = useState(null);
       const [editFirstName, setEditFirstName] = useState('');
       const [editLastName, setEditLastName] = useState('');
@@ -855,7 +864,6 @@
       const [withdrawMonthInput, setWithdrawMonthInput] = useState('آذر');
       const [familyNewPassInput, setFamilyNewPassInput] = useState('');
 
-      // بخش آموزشی
       const [newClassName, setNewClassName] = useState('');
       const [newClassSchedule, setNewClassSchedule] = useState('');
       const [enrollStudentIdToClass, setEnrollStudentIdToClass] = useState('');
@@ -866,7 +874,6 @@
       const [groupNoAbsenceOnly, setGroupNoAbsenceOnly] = useState(true);
       const [thresholdInput, setThresholdInput] = useState(String(state.giftStarThreshold || 10));
 
-      // بخش مالی
       const [payAmountMap, setPayAmountMap] = useState({});
       const [payMethodMap, setPayMethodMap] = useState({});
       const [applyWalletSourceMap, setApplyWalletSourceMap] = useState({});
@@ -876,9 +883,14 @@
       const [walletAmountInput, setWalletAmountInput] = useState('');
       const [walletDescInput, setWalletDescInput] = useState('');
 
-      // بخش تنظیمات
       const [adminUserInput, setAdminUserInput] = useState(state.auth.username || 'admin');
       const [adminPassInput, setAdminPassInput] = useState(state.auth.password || '123');
+      const [quranTitleInput, setQuranTitleInput] = useState(
+        (state.quranResource && state.quranResource.title) || 'صفحه قرآن کریم'
+      );
+      const [quranUrlInput, setQuranUrlInput] = useState(
+        (state.quranResource && state.quranResource.url) || ''
+      );
       const [webAppUrlInput, setWebAppUrlInput] = useState(
         (state.sync && state.sync.webAppUrl) || DEFAULT_GAS_WEBAPP_URL
       );
@@ -896,7 +908,6 @@
       });
       const fileInputRef = useRef(null);
 
-      // گزارش‌ها
       const [reportCategory, setReportCategory] = useState('students');
       const [financeReportFilter, setFinanceReportFilter] = useState('all');
 
@@ -954,9 +965,6 @@
         }, 3800);
       }
 
-      // =======================================================================
-      // ارتباط با Google Apps Script و Google Sheets
-      // =======================================================================
       async function pullFromGoogleSheets(targetUrl, silent) {
         const cleanUrl = (targetUrl || '').trim();
         if (!cleanUrl) return;
@@ -1098,9 +1106,6 @@
         showToast('اطلاعات بازنشانی شد.');
       }
 
-      // =======================================================================
-      // ورود و خروج
-      // =======================================================================
       function handleAdminFormSubmit(e) {
         if (e && e.preventDefault) e.preventDefault();
         const u = (loginUsername || '').trim();
@@ -1177,9 +1182,6 @@
         showToast('خارج شدید.');
       }
 
-      // =======================================================================
-      // انتخاب هدیه در پرتال خانواده و ثبت درخواست هدیه برای مدیریت / مالی
-      // =======================================================================
       function handleSubmitGiftRequest(student) {
         if (!student) return;
         const threshold = Math.max(1, Number(state.giftStarThreshold) || 10);
@@ -1291,9 +1293,6 @@
         showToast('درخواست هدیه حذف شد.');
       }
 
-      // =======================================================================
-      // بخش اداری: ثبت‌نام، تخفیف، انصراف، تکلیف و پیامک
-      // =======================================================================
       const regCalculatedPreview = useMemo(
         function () {
           let base = TARIFFS.normal.fee;
@@ -1371,10 +1370,10 @@
           classStars: 0,
           extraStars: 0,
           payments: {
-            'آذر': { paid: 0, walletApplied: 0, method: '-', date: '-' },
-            'دی': { paid: 0, walletApplied: 0, method: '-', date: '-' },
-            'بهمن': { paid: 0, walletApplied: 0, method: '-', date: '-' },
-            'اسفند': { paid: 0, walletApplied: 0, method: '-', date: '-' }
+            'آذر': { paid: 0, walletApplied: 0, overpaymentFromMonth: 0, method: '-', date: '-' },
+            'دی': { paid: 0, walletApplied: 0, overpaymentFromMonth: 0, method: '-', date: '-' },
+            'بهمن': { paid: 0, walletApplied: 0, overpaymentFromMonth: 0, method: '-', date: '-' },
+            'اسفند': { paid: 0, walletApplied: 0, overpaymentFromMonth: 0, method: '-', date: '-' }
           },
           wallet: {
             rewardNextMonth: 0,
@@ -1758,9 +1757,6 @@
         showToast('پیامک حذف شد.');
       }
 
-      // =======================================================================
-      // بخش آموزشی: کلاس‌ها، حضور و غیاب، حدنصاب هدیه، ستاره‌ها و پاداش
-      // =======================================================================
       function handleSaveGiftThreshold() {
         const cleanVal = Math.max(1, Number(thresholdInput) || 10);
         setThresholdInput(String(cleanVal));
@@ -1876,6 +1872,34 @@
           });
         });
         showToast('وضعیت جلسه به‌روزرسانی شد.');
+      }
+
+      // ۳. امکان حذف کامل جلسه
+      function handleDeleteSessionCompletely(clsId, sessionDate) {
+        const key = clsId + '__' + sessionDate;
+        setState(function (prev) {
+          const nextCanceled = Object.assign({}, prev.canceledSessions || {});
+          delete nextCanceled[key];
+
+          return Object.assign({}, prev, {
+            canceledSessions: nextCanceled,
+            classes: prev.classes.map(function (c) {
+              if (c.id !== clsId) return c;
+              return Object.assign({}, c, {
+                sessions: (c.sessions || []).filter(function (d) {
+                  return d !== sessionDate;
+                })
+              });
+            }),
+            students: prev.students.map(function (st) {
+              if (st.classId !== clsId || !st.attendance) return st;
+              const nextAtt = Object.assign({}, st.attendance);
+              delete nextAtt[sessionDate];
+              return Object.assign({}, st, { attendance: nextAtt });
+            })
+          });
+        });
+        showToast('جلسه به‌طور کامل حذف شد.', 'info');
       }
 
       function handleSetAttendance(studentId, sessionDate, statusVal) {
@@ -2072,9 +2096,6 @@
         showToast('پاداش لغو شد.', 'info');
       }
 
-      // =======================================================================
-      // بخش مالی: پرداخت، اعمال دستی کیف پول و اعتبار دستی
-      // =======================================================================
       function handleRecordTuitionPayment(studentId, monthName) {
         const rawAmt = payAmountMap[studentId + '__' + monthName];
         const amt = Number(rawAmt) || 0;
@@ -2097,10 +2118,12 @@
 
                 const prevObj = (st.payments && st.payments[monthName]) || {
                   paid: 0,
-                  walletApplied: 0
+                  walletApplied: 0,
+                  overpaymentFromMonth: 0
                 };
                 const prevCashPaid = Number(prevObj.paid) || 0;
                 const prevWalletApplied = Number(prevObj.walletApplied) || 0;
+                const prevOverFromMonth = Number(prevObj.overpaymentFromMonth) || 0;
                 const remainingBefore = Math.max(
                   0,
                   oldRow.grossDue - (prevCashPaid + prevWalletApplied)
@@ -2113,6 +2136,7 @@
                   [monthName]: {
                     paid: prevCashPaid + acceptedForTuition,
                     walletApplied: prevWalletApplied,
+                    overpaymentFromMonth: prevOverFromMonth + overpaymentGain,
                     method: method,
                     date: payDate
                   }
@@ -2230,6 +2254,7 @@
               const prevObj = (item.payments && item.payments[monthName]) || {
                 paid: 0,
                 walletApplied: 0,
+                overpaymentFromMonth: 0,
                 method: '-',
                 date: '-'
               };
@@ -2262,6 +2287,7 @@
                 [monthName]: {
                   paid: Number(prevObj.paid) || 0,
                   walletApplied: (Number(prevObj.walletApplied) || 0) + amountToApply,
+                  overpaymentFromMonth: Number(prevObj.overpaymentFromMonth) || 0,
                   method:
                     prevObj.method && prevObj.method !== '-'
                       ? prevObj.method + ' + کیف پول'
@@ -2286,6 +2312,7 @@
         showToast('اعتبار اعمال و در گردش مالی ثبت شد.');
       }
 
+      // ۸. صفر کردن / انتقال اضافه‌پرداخت پس از ابطال پرداخت
       function handleCancelTuitionPayment(studentId, monthName) {
         setState(function (prev) {
           return Object.assign({}, prev, {
@@ -2293,9 +2320,12 @@
               if (st.id === studentId) {
                 const prevObj = (st.payments && st.payments[monthName]) || {
                   paid: 0,
-                  walletApplied: 0
+                  walletApplied: 0,
+                  overpaymentFromMonth: 0
                 };
                 const restoredWallet = Number(prevObj.walletApplied) || 0;
+                const overFromMonth = Math.max(0, Number(prevObj.overpaymentFromMonth) || 0);
+
                 const curW = st.wallet || {
                   rewardNextMonth: 0,
                   rewardTargetMonth: 'دی',
@@ -2305,25 +2335,51 @@
                   history: []
                 };
 
-                const nextHistory =
-                  restoredWallet > 0
-                    ? [
-                        {
-                          id: 'wh-rev-' + Date.now(),
-                          dateTime: getNowPersianStamp(),
-                          month: monthName,
-                          category: 'manual',
-                          typeLabel: 'بازگشت به کیف پول',
-                          desc: 'ابطال پرداخت ' + monthName,
-                          amount: restoredWallet
-                        }
-                      ].concat(curW.history || [])
-                    : curW.history || [];
+                const curOver = Math.max(0, Number(curW.overpaymentCredit) || 0);
+                const zeroedFromOver = Math.min(curOver, overFromMonth);
+                const movedToManual = Math.max(0, overFromMonth - zeroedFromOver);
+                const nextOver = Math.max(0, curOver - zeroedFromOver);
+
+                const extraLogs = [];
+                if (restoredWallet > 0) {
+                  extraLogs.push({
+                    id: 'wh-rev-' + Date.now(),
+                    dateTime: getNowPersianStamp(),
+                    month: monthName,
+                    category: 'manual',
+                    typeLabel: 'بازگشت به کیف پول',
+                    desc: 'ابطال پرداخت ' + monthName,
+                    amount: restoredWallet
+                  });
+                }
+                if (zeroedFromOver > 0) {
+                  extraLogs.push({
+                    id: 'wh-over-zero-' + Date.now(),
+                    dateTime: getNowPersianStamp(),
+                    month: monthName,
+                    category: 'overpayment',
+                    typeLabel: 'صفر شدن اضافه پرداخت',
+                    desc: 'ابطال اضافه پرداخت ماه ' + monthName,
+                    amount: -zeroedFromOver
+                  });
+                }
+                if (movedToManual > 0) {
+                  extraLogs.push({
+                    id: 'wh-over-man-' + Date.now(),
+                    dateTime: getNowPersianStamp(),
+                    month: monthName,
+                    category: 'manual',
+                    typeLabel: 'انتقال به اعتبار دستی (قابل کسر)',
+                    desc: 'انتقال مازاد ابطال‌شده ماه ' + monthName + ' به اعتبار دستی',
+                    amount: movedToManual
+                  });
+                }
 
                 const nextPayments = Object.assign({}, st.payments, {
                   [monthName]: {
                     paid: 0,
                     walletApplied: 0,
+                    overpaymentFromMonth: 0,
                     method: 'ابطال شده',
                     date: getTodayPersianDate()
                   }
@@ -2332,8 +2388,10 @@
                 return Object.assign({}, st, {
                   payments: nextPayments,
                   wallet: Object.assign({}, curW, {
-                    manualCredit: (Number(curW.manualCredit) || 0) + restoredWallet,
-                    history: nextHistory
+                    overpaymentCredit: nextOver,
+                    manualCredit:
+                      (Number(curW.manualCredit) || 0) + restoredWallet + movedToManual,
+                    history: extraLogs.concat(curW.history || [])
                   })
                 });
               }
@@ -2397,6 +2455,62 @@
         showToast('ثبت شد.');
       }
 
+      // ۷. امکان حذف ردیف تراکنش‌ها در گردش کیف پول و بازمحاسبه مانده‌ها
+      function handleDeleteWalletHistoryItem(studentId, historyItemId) {
+        setState(function (prev) {
+          return Object.assign({}, prev, {
+            students: prev.students.map(function (st) {
+              if (st.id !== studentId) return st;
+              const curW = st.wallet || {
+                rewardNextMonth: 0,
+                rewardTargetMonth: 'دی',
+                overpaymentCredit: 0,
+                manualCredit: 0,
+                manualDeduction: 0,
+                history: []
+              };
+              const targetItem = (curW.history || []).find(function (h) {
+                return h.id === historyItemId;
+              });
+              const remainingHistory = (curW.history || []).filter(function (h) {
+                return h.id !== historyItemId;
+              });
+
+              let nextReward = Math.max(0, Number(curW.rewardNextMonth) || 0);
+              let nextOver = Math.max(0, Number(curW.overpaymentCredit) || 0);
+              let nextManCredit = Math.max(0, Number(curW.manualCredit) || 0);
+              let nextManDeduct = Math.max(0, Number(curW.manualDeduction) || 0);
+
+              if (targetItem) {
+                const amt = Number(targetItem.amount) || 0;
+                if (targetItem.category === 'reward') {
+                  nextReward = Math.max(0, nextReward - amt);
+                } else if (targetItem.category === 'overpayment') {
+                  nextOver = Math.max(0, nextOver - amt);
+                } else {
+                  if (amt >= 0) {
+                    nextManCredit = Math.max(0, nextManCredit - amt);
+                  } else {
+                    nextManDeduct = Math.max(0, nextManDeduct - Math.abs(amt));
+                  }
+                }
+              }
+
+              return Object.assign({}, st, {
+                wallet: Object.assign({}, curW, {
+                  rewardNextMonth: nextReward,
+                  overpaymentCredit: nextOver,
+                  manualCredit: nextManCredit,
+                  manualDeduction: nextManDeduct,
+                  history: remainingHistory
+                })
+              });
+            })
+          });
+        });
+        showToast('ردیف تراکنش حذف شد.');
+      }
+
       function handleChangeFamilyOwnPassword(studentId) {
         const cleanPass = (familyNewPassInput || '').trim();
         if (cleanPass.length < 4) {
@@ -2430,6 +2544,8 @@
         const u = (adminUserInput || '').trim();
         const p = (adminPassInput || '').trim();
         const cleanUrl = (webAppUrlInput || '').trim() || DEFAULT_GAS_WEBAPP_URL;
+        const qTitle = (quranTitleInput || '').trim() || 'صفحه قرآن کریم';
+        const qUrl = (quranUrlInput || '').trim();
 
         if (!u || !p) {
           showToast('نام کاربری و رمز عبور الزامی است.', 'error');
@@ -2441,6 +2557,10 @@
               username: u,
               password: p
             },
+            quranResource: {
+              title: qTitle,
+              url: qUrl
+            },
             sync: Object.assign({}, prev.sync, {
               webAppUrl: cleanUrl,
               autoSync: Boolean(autoSyncInput)
@@ -2448,6 +2568,31 @@
           });
         });
         showToast('تنظیمات ذخیره شد.');
+      }
+
+      // ۵. خروجی PNG گزارش‌ها
+      async function handleExportReportPng() {
+        if (!reportRef.current) return;
+        if (typeof html2canvas !== 'function') {
+          showToast('امکان ساخت تصویر PNG در دسترس نیست.', 'error');
+          return;
+        }
+        try {
+          const canvas = await html2canvas(reportRef.current, {
+            backgroundColor: '#ffffff',
+            scale: 2
+          });
+          const dataUrl = canvas.toDataURL('image/png');
+          const a = document.createElement('a');
+          a.href = dataUrl;
+          a.download = 'gozaresh-' + reportCategory + '.png';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          showToast('خروجی PNG دانلود شد.');
+        } catch (err) {
+          showToast('خطا در تولید تصویر PNG.', 'error');
+        }
       }
 
       function handleDownloadBackupJson() {
@@ -2518,9 +2663,6 @@
         e.target.value = '';
       }
 
-      // =======================================================================
-      // داده‌های مشتق‌شده
-      // =======================================================================
       const filteredStudents = useMemo(
         function () {
           return state.students.filter(function (st) {
@@ -2882,7 +3024,7 @@
       }
 
       // =======================================================================
-      // نمای پرتال خانواده (هدیه ستاره‌ها، طرح تخفیف و محاسبات، تکالیف و یادداشت‌ها)
+      // نمای پرتال خانواده
       // =======================================================================
       if (state.activePortalMode === 'family') {
         const famStudent =
@@ -2922,6 +3064,9 @@
         const studentNotes = famStudent && Array.isArray(famStudent.notes) ? famStudent.notes : [];
         const studentHomeworks = famStudent && Array.isArray(famStudent.homeworks) ? famStudent.homeworks : [];
 
+        const qTitle = (state.quranResource && state.quranResource.title) || 'صفحه قرآن کریم';
+        const qUrl = (state.quranResource && state.quranResource.url) || '';
+
         return (
           <div className="min-h-screen bg-cream-50 text-emerald-950 pb-12">
             {renderToast()}
@@ -2938,13 +3083,25 @@
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold transition cursor-pointer"
-                >
-                  خروج
-                </button>
+                <div className="flex items-center gap-2">
+                  {qUrl && (
+                    <a
+                      href={qUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3.5 py-2 rounded-xl bg-gold-500 hover:bg-gold-600 text-emerald-950 text-xs font-extrabold transition"
+                    >
+                      {qTitle}
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold transition cursor-pointer"
+                  >
+                    خروج
+                  </button>
+                </div>
               </div>
             </header>
 
@@ -3001,7 +3158,6 @@
                     </div>
                   </div>
 
-                  {/* اطلاع‌رسانی طرح‌های تخفیف و محاسبه شهریه با تخفیف و پاداش */}
                   {(assignedDiscount || (state.discounts && state.discounts.length > 0)) && (
                     <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 sm:p-4 space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3093,7 +3249,6 @@
                   </div>
                 </div>
 
-                {/* یادداشت‌های آموزشی و انضباطی + تکالیف */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                   <div className="card-surface rounded-2xl p-4 sm:p-5 space-y-3">
                     <h3 className="font-extrabold text-sm sm:text-base text-emerald-950">
@@ -4085,6 +4240,9 @@
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 pt-2">
                     {state.classes.map(function (cls) {
                       const isSelected = activeClass && activeClass.id === cls.id;
+                      const clsStudentCount = state.students.filter(function (s) {
+                        return s.classId === cls.id && s.status !== 'withdrawn';
+                      }).length;
                       return (
                         <div
                           key={cls.id}
@@ -4095,9 +4253,14 @@
                           }`}
                         >
                           <div className="min-w-0">
-                            <p className="font-extrabold text-xs sm:text-sm text-emerald-950 truncate">
-                              {cls.name}
-                            </p>
+                            <div className="flex items-center gap-2">
+                              <p className="font-extrabold text-xs sm:text-sm text-emerald-950 truncate">
+                                {cls.name}
+                              </p>
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-800 text-white text-[10px] font-black shrink-0">
+                                {formatNumber(clsStudentCount)} نفر
+                              </span>
+                            </div>
                             <p className="text-[11px] text-gray-600 mt-0.5">{cls.schedule}</p>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
@@ -4133,9 +4296,14 @@
                   <div className="card-surface rounded-2xl p-4 sm:p-6 space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cream-200 pb-4">
                       <div>
-                        <h3 className="text-base sm:text-lg font-black text-emerald-950">
-                          {activeClass.name}
-                        </h3>
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-base sm:text-lg font-black text-emerald-950">
+                            {activeClass.name}
+                          </h3>
+                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-xs font-black">
+                            {formatNumber(activeClassStudents.length)} قرآن‌آموز
+                          </span>
+                        </div>
                         <p className="text-xs text-gray-600">{activeClass.schedule}</p>
                       </div>
 
@@ -4246,30 +4414,43 @@
                           </div>
                         </div>
 
-                        <div className="overflow-x-auto">
+                        <div className="overflow-x-auto max-h-[440px]">
                           <table className="w-full text-right border-collapse text-xs">
-                            <thead>
+                            <thead className="sticky-session-head">
                               <tr className="bg-emerald-900 text-white">
-                                <th className="p-2.5 rounded-tr-xl">قرآن‌آموز</th>
+                                <th className="p-2.5 rounded-tr-xl bg-emerald-900 sticky-student-col">
+                                  قرآن‌آموز
+                                </th>
                                 {(activeClass.sessions || []).map(function (sessDate) {
                                   const cancelKey = activeClass.id + '__' + sessDate;
                                   const isCanceled = Boolean((state.canceledSessions || {})[cancelKey]);
                                   return (
-                                    <th key={sessDate} className="p-2.5">
+                                    <th key={sessDate} className="p-2.5 bg-emerald-900 min-w-[180px]">
                                       <div>{toPersianDigits(sessDate)}</div>
-                                      <button
-                                        type="button"
-                                        onClick={function () {
-                                          handleToggleCancelSession(activeClass.id, sessDate);
-                                        }}
-                                        className={`mt-1 px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
-                                          isCanceled
-                                            ? 'bg-amber-400 text-emerald-950'
-                                            : 'bg-red-500/80 text-white hover:bg-red-600'
-                                        }`}
-                                      >
-                                        {isCanceled ? 'بازگردانی' : 'لغو جلسه'}
-                                      </button>
+                                      <div className="flex items-center gap-1 mt-1">
+                                        <button
+                                          type="button"
+                                          onClick={function () {
+                                            handleToggleCancelSession(activeClass.id, sessDate);
+                                          }}
+                                          className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                                            isCanceled
+                                              ? 'bg-amber-400 text-emerald-950'
+                                              : 'bg-amber-500/90 text-white hover:bg-amber-600'
+                                          }`}
+                                        >
+                                          {isCanceled ? 'بازگردانی' : 'لغو جلسه'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={function () {
+                                            handleDeleteSessionCompletely(activeClass.id, sessDate);
+                                          }}
+                                          className="px-2 py-0.5 rounded text-[10px] font-bold bg-red-600 text-white hover:bg-red-700 cursor-pointer"
+                                        >
+                                          حذف کامل
+                                        </button>
+                                      </div>
                                     </th>
                                   );
                                 })}
@@ -4289,7 +4470,7 @@
                                 activeClassStudents.map(function (st) {
                                   return (
                                     <tr key={st.id} className="border-b border-cream-200">
-                                      <td className="p-2.5 font-extrabold">
+                                      <td className="p-2.5 font-extrabold bg-white sticky-student-col">
                                         {st.firstName} {st.lastName}
                                       </td>
                                       {(activeClass.sessions || []).map(function (sessDate) {
@@ -4305,18 +4486,52 @@
                                         const curStatus = (st.attendance && st.attendance[sessDate]) || 'present';
                                         return (
                                           <td key={sessDate} className="p-2.5">
-                                            <select
-                                              value={curStatus}
-                                              onChange={function (e) {
-                                                handleSetAttendance(st.id, sessDate, e.target.value);
-                                              }}
-                                              className="px-2 py-1 rounded-lg bg-white border border-gray-300 text-xs font-bold"
-                                            >
-                                              <option value="present">حاضر</option>
-                                              <option value="absent">غایب</option>
-                                              <option value="late">تأخیر</option>
-                                              <option value="excused">موجه</option>
-                                            </select>
+                                            <div className="flex flex-wrap items-center gap-1">
+                                              <button
+                                                type="button"
+                                                onClick={function () {
+                                                  handleSetAttendance(st.id, sessDate, 'present');
+                                                }}
+                                                className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                                                  curStatus === 'present'
+                                                    ? 'bg-emerald-600 text-white ring-2 ring-emerald-300'
+                                                    : 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                                                }`}
+                                              >
+                                                حاضر
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={function () {
+                                                  handleSetAttendance(st.id, sessDate, 'absent');
+                                                }}
+                                                className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                                                  curStatus === 'absent'
+                                                    ? 'bg-red-600 text-white ring-2 ring-red-300'
+                                                    : 'bg-red-100 text-red-800 hover:bg-red-200'
+                                                }`}
+                                              >
+                                                غایب
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={function () {
+                                                  handleSetAttendance(st.id, sessDate, 'excused');
+                                                }}
+                                                className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                                                  curStatus === 'excused'
+                                                    ? 'bg-amber-500 text-white ring-2 ring-amber-200'
+                                                    : 'bg-amber-100 text-amber-800 hover:bg-amber-200'
+                                                }`}
+                                              >
+                                                موجه
+                                              </button>
+                                              {curStatus === 'late' && (
+                                                <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-800 text-[10px] font-bold">
+                                                  تأخیر
+                                                </span>
+                                              )}
+                                            </div>
                                           </td>
                                         );
                                       })}
@@ -4560,7 +4775,7 @@
             )}
 
             {/* ================================================================ */}
-            {/* ۳. بخش مالی (شهریه + کیف پول + دکمه و بخش درخواست‌های هدیه)    */}
+            {/* ۳. بخش مالی                                                      */}
             {/* ================================================================ */}
             {state.activeTab === 'finance' && (
               <div className="space-y-6">
@@ -4814,7 +5029,7 @@
                                     >
                                       ثبت پرداخت
                                     </button>
-                                    {row.paidAmount > 0 && (
+                                    {(row.paidAmount > 0 || row.overpaymentFromMonth > 0) && (
                                       <button
                                         type="button"
                                         onClick={function () {
@@ -4943,7 +5158,8 @@
                               <th className="p-2.5">نوع</th>
                               <th className="p-2.5">شرح</th>
                               <th className="p-2.5">مبلغ</th>
-                              <th className="p-2.5 rounded-tl-xl">مانده</th>
+                              <th className="p-2.5">مانده</th>
+                              <th className="p-2.5 rounded-tl-xl">عملیات</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -4958,6 +5174,7 @@
                                 const wl = computeWalletSummary(st);
                                 return wl.ledgerDesc.map(function (item) {
                                   return {
+                                    studentId: st.id,
                                     studentName: st.firstName + ' ' + st.lastName,
                                     item: item
                                   };
@@ -4980,6 +5197,17 @@
                                     </td>
                                     <td className="p-2.5 font-extrabold">
                                       {formatMoney(rowObj.item.runningBalance)}
+                                    </td>
+                                    <td className="p-2.5">
+                                      <button
+                                        type="button"
+                                        onClick={function () {
+                                          handleDeleteWalletHistoryItem(rowObj.studentId, rowObj.item.id);
+                                        }}
+                                        className="px-2 py-1 rounded-lg bg-red-100 hover:bg-red-200 text-red-800 text-[11px] font-bold cursor-pointer"
+                                      >
+                                        حذف
+                                      </button>
                                     </td>
                                   </tr>
                                 );
@@ -5103,263 +5331,274 @@
                       );
                     })}
                   </div>
-                  <button
-                    type="button"
-                    onClick={function () {
-                      window.print();
-                    }}
-                    className="px-4 py-2 rounded-xl bg-gold-600 hover:bg-gold-700 text-white text-xs font-extrabold cursor-pointer"
-                  >
-                    چاپ
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleExportReportPng}
+                      className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold cursor-pointer"
+                    >
+                      خروجی PNG
+                    </button>
+                    <button
+                      type="button"
+                      onClick={function () {
+                        window.print();
+                      }}
+                      className="px-4 py-2 rounded-xl bg-gold-600 hover:bg-gold-700 text-white text-xs font-extrabold cursor-pointer"
+                    >
+                      چاپ
+                    </button>
+                  </div>
                 </div>
 
-                {reportCategory === 'students' && (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-right border-collapse text-xs">
-                      <thead>
-                        <tr className="bg-emerald-900 text-white">
-                          <th className="p-2.5 rounded-tr-xl">نام و نام خانوادگی</th>
-                          <th className="p-2.5">پدر / تماس</th>
-                          <th className="p-2.5">رمز یکتا</th>
-                          <th className="p-2.5">تعرفه</th>
-                          <th className="p-2.5 rounded-tl-xl">وضعیت</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {state.students.map(function (st) {
-                          const ch = computeChainLedger(st, state.discounts, state.selectedFinanceMonth);
-                          return (
-                            <tr key={st.id} className="border-b border-cream-200">
-                              <td className="p-2.5 font-extrabold">
-                                {st.firstName} {st.lastName}
-                              </td>
-                              <td className="p-2.5">
-                                {st.fatherName} - {toPersianDigits(st.phone)}
-                              </td>
-                              <td className="p-2.5 font-mono font-bold">
-                                {toPersianDigits(st.familyPassword)}
-                              </td>
-                              <td className="p-2.5">
-                                {ch.tariff.label} ({formatMoney(ch.tariff.fee)})
-                              </td>
-                              <td className="p-2.5 font-bold">
-                                {st.status === 'withdrawn' ? 'انصرافی' : 'فعال'}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-
-                {reportCategory === 'attendance_stars' && (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-right border-collapse text-xs">
-                      <thead>
-                        <tr className="bg-emerald-900 text-white">
-                          <th className="p-2.5 rounded-tr-xl">قرآن‌آموز</th>
-                          <th className="p-2.5">کلاسی</th>
-                          <th className="p-2.5">خارج کلاسی</th>
-                          <th className="p-2.5 rounded-tl-xl">جلسات</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {state.students.map(function (st) {
-                          const sessCount = Object.keys(st.attendance || {}).length;
-                          return (
-                            <tr key={st.id} className="border-b border-cream-200">
-                              <td className="p-2.5 font-extrabold">
-                                {st.firstName} {st.lastName}
-                              </td>
-                              <td className="p-2.5 font-bold">{formatNumber(st.classStars)}</td>
-                              <td className="p-2.5 font-bold">{formatNumber(st.extraStars)}</td>
-                              <td className="p-2.5">{formatNumber(sessCount)} جلسه</td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-
-                {reportCategory === 'finance' && (
-                  <div className="space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2 no-print">
-                      <div className="flex flex-wrap items-center gap-2">
-                        {[
-                          { id: 'all', label: 'همه' },
-                          { id: 'debtor', label: 'بدهکار' },
-                          { id: 'prior_debt', label: 'بدهی از ماه‌های قبل' },
-                          { id: 'settled', label: 'تسویه کامل' },
-                          { id: 'discounted', label: 'دارای تخفیف' },
-                          { id: 'wallet_used', label: 'اعمال کیف پول' }
-                        ].map(function (flt) {
-                          return (
-                            <button
-                              key={flt.id}
-                              type="button"
-                              onClick={function () {
-                                setFinanceReportFilter(flt.id);
-                              }}
-                              className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
-                                financeReportFilter === flt.id
-                                  ? 'bg-emerald-800 text-white'
-                                  : 'bg-cream-100 text-emerald-950 hover:bg-cream-200'
-                              }`}
-                            >
-                              {flt.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <div className="flex items-center gap-1.5 bg-cream-50 p-1 rounded-xl border border-cream-200">
-                        <span className="text-[11px] font-bold px-1">تا ماه:</span>
-                        {MONTHS.map(function (m) {
-                          return (
-                            <button
-                              key={m}
-                              type="button"
-                              onClick={function () {
-                                setState(function (prev) {
-                                  return Object.assign({}, prev, { selectedFinanceMonth: m });
-                                });
-                              }}
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold cursor-pointer ${
-                                state.selectedFinanceMonth === m
-                                  ? 'bg-emerald-800 text-white'
-                                  : 'text-emerald-950 hover:bg-cream-100'
-                              }`}
-                            >
-                              {m}
-                            </button>
-                          );
-                        })}
-                      </div>
+                <div ref={reportRef} className="bg-white p-2 rounded-xl">
+                  {reportCategory === 'students' && (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-right border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-emerald-900 text-white">
+                            <th className="p-2.5 rounded-tr-xl">نام و نام خانوادگی</th>
+                            <th className="p-2.5">پدر / تماس</th>
+                            <th className="p-2.5">رمز یکتا</th>
+                            <th className="p-2.5">تعرفه</th>
+                            <th className="p-2.5 rounded-tl-xl">وضعیت</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {state.students.map(function (st) {
+                            const ch = computeChainLedger(st, state.discounts, state.selectedFinanceMonth);
+                            return (
+                              <tr key={st.id} className="border-b border-cream-200">
+                                <td className="p-2.5 font-extrabold">
+                                  {st.firstName} {st.lastName}
+                                </td>
+                                <td className="p-2.5">
+                                  {st.fatherName} - {toPersianDigits(st.phone)}
+                                </td>
+                                <td className="p-2.5 font-mono font-bold">
+                                  {toPersianDigits(st.familyPassword)}
+                                </td>
+                                <td className="p-2.5">
+                                  {ch.tariff.label} ({formatMoney(ch.tariff.fee)})
+                                </td>
+                                <td className="p-2.5 font-bold">
+                                  {st.status === 'withdrawn' ? 'انصرافی' : 'فعال'}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
                     </div>
+                  )}
 
+                  {reportCategory === 'attendance_stars' && (
                     <div className="overflow-x-auto">
                       <table className="w-full text-right border-collapse text-xs">
                         <thead>
                           <tr className="bg-emerald-900 text-white">
                             <th className="p-2.5 rounded-tr-xl">قرآن‌آموز</th>
-                            <th className="p-2.5">شهریه (تا {state.selectedFinanceMonth})</th>
-                            <th className="p-2.5">تخفیف</th>
-                            <th className="p-2.5">پرداخت</th>
-                            <th className="p-2.5">کیف پول</th>
-                            <th className="p-2.5 rounded-tl-xl">مانده بدهی</th>
+                            <th className="p-2.5">کلاسی</th>
+                            <th className="p-2.5">خارج کلاسی</th>
+                            <th className="p-2.5 rounded-tl-xl">جلسات</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {filteredFinanceReportStudents.length === 0 ? (
-                            <tr>
-                              <td colSpan="6" className="p-5 text-center text-gray-500">
-                                موردی با این فیلتر یافت نشد.
-                              </td>
-                            </tr>
-                          ) : (
-                            filteredFinanceReportStudents.map(function (st) {
-                              const ch = computeChainLedger(
-                                st,
-                                state.discounts,
-                                state.selectedFinanceMonth
-                              );
-                              return (
-                                <tr key={st.id} className="border-b border-cream-200">
-                                  <td className="p-2.5 font-extrabold">
-                                    {st.firstName} {st.lastName}
-                                    {ch.anyPriorDebt && (
-                                      <span className="mr-2 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px]">
-                                        بدهی ماه قبل
-                                      </span>
-                                    )}
-                                  </td>
-                                  <td className="p-2.5">{formatMoney(ch.totalNetFee)}</td>
-                                  <td className="p-2.5 text-amber-900 font-bold">
-                                    {formatMoney(ch.totalDiscount)}
-                                  </td>
-                                  <td className="p-2.5 text-emerald-800 font-bold">
-                                    {formatMoney(ch.totalPaid)}
-                                  </td>
-                                  <td className="p-2.5 text-blue-800 font-bold">
-                                    {formatMoney(ch.totalWalletApplied)}
-                                  </td>
-                                  <td className="p-2.5 text-red-700 font-bold">
-                                    {formatMoney(ch.finalDebt)}
-                                  </td>
-                                </tr>
-                              );
-                            })
-                          )}
+                          {state.students.map(function (st) {
+                            const sessCount = Object.keys(st.attendance || {}).length;
+                            return (
+                              <tr key={st.id} className="border-b border-cream-200">
+                                <td className="p-2.5 font-extrabold">
+                                  {st.firstName} {st.lastName}
+                                </td>
+                                <td className="p-2.5 font-bold">{formatNumber(st.classStars)}</td>
+                                <td className="p-2.5 font-bold">{formatNumber(st.extraStars)}</td>
+                                <td className="p-2.5">{formatNumber(sessCount)} جلسه</td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                {reportCategory === 'wallet' && (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-right border-collapse text-xs">
-                      <thead>
-                        <tr className="bg-slate-800 text-white">
-                          <th className="p-2.5 rounded-tr-xl">قرآن‌آموز</th>
-                          <th className="p-2.5">پاداش</th>
-                          <th className="p-2.5">اضافه پرداخت</th>
-                          <th className="p-2.5">دستی</th>
-                          <th className="p-2.5 rounded-tl-xl">کل</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {state.students.map(function (st) {
-                          const wl = computeWalletSummary(st);
-                          return (
-                            <tr key={st.id} className="border-b border-cream-200">
-                              <td className="p-2.5 font-extrabold">
-                                {st.firstName} {st.lastName}
-                              </td>
-                              <td className="p-2.5">{formatMoney(wl.rewardBalance)}</td>
-                              <td className="p-2.5">{formatMoney(wl.overpaymentBalance)}</td>
-                              <td className="p-2.5">{formatMoney(wl.manualBalance)}</td>
-                              <td className="p-2.5 font-black">{formatMoney(wl.totalBalance)}</td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-
-                {reportCategory === 'notes_homeworks' && (
-                  <div className="space-y-3">
-                    {state.students.map(function (st) {
-                      return (
-                        <div key={st.id} className="p-3.5 rounded-xl bg-cream-50 border border-cream-200 text-xs space-y-1">
-                          <p className="font-black text-emerald-950">
-                            {st.firstName} {st.lastName} — تکلیف: {formatNumber((st.homeworks || []).length)} | یادداشت:{' '}
-                            {formatNumber((st.notes || []).length)}
-                          </p>
-                          {(st.homeworks || []).map(function (h) {
+                  {reportCategory === 'finance' && (
+                    <div className="space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2 no-print">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {[
+                            { id: 'all', label: 'همه' },
+                            { id: 'debtor', label: 'بدهکار' },
+                            { id: 'prior_debt', label: 'بدهی از ماه‌های قبل' },
+                            { id: 'settled', label: 'تسویه کامل' },
+                            { id: 'discounted', label: 'دارای تخفیف' },
+                            { id: 'wallet_used', label: 'اعمال کیف پول' }
+                          ].map(function (flt) {
                             return (
-                              <p key={h.id} className="text-gray-700 pr-2">
-                                • ({h.month}) {h.title} [{toPersianDigits(h.createdAt)}]
-                              </p>
-                            );
-                          })}
-                          {(st.notes || []).map(function (n) {
-                            return (
-                              <p key={n.id} className="text-emerald-900 pr-2">
-                                • ({n.type === 'educational' ? 'آموزشی' : 'انضباطی'}) {n.text} [
-                                {toPersianDigits(n.dateTime)}]
-                              </p>
+                              <button
+                                key={flt.id}
+                                type="button"
+                                onClick={function () {
+                                  setFinanceReportFilter(flt.id);
+                                }}
+                                className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                                  financeReportFilter === flt.id
+                                    ? 'bg-emerald-800 text-white'
+                                    : 'bg-cream-100 text-emerald-950 hover:bg-cream-200'
+                                }`}
+                              >
+                                {flt.label}
+                              </button>
                             );
                           })}
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
+
+                        <div className="flex items-center gap-1.5 bg-cream-50 p-1 rounded-xl border border-cream-200">
+                          <span className="text-[11px] font-bold px-1">تا ماه:</span>
+                          {MONTHS.map(function (m) {
+                            return (
+                              <button
+                                key={m}
+                                type="button"
+                                onClick={function () {
+                                  setState(function (prev) {
+                                    return Object.assign({}, prev, { selectedFinanceMonth: m });
+                                  });
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold cursor-pointer ${
+                                  state.selectedFinanceMonth === m
+                                    ? 'bg-emerald-800 text-white'
+                                    : 'text-emerald-950 hover:bg-cream-100'
+                                }`}
+                              >
+                                {m}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-right border-collapse text-xs">
+                          <thead>
+                            <tr className="bg-emerald-900 text-white">
+                              <th className="p-2.5 rounded-tr-xl">قرآن‌آموز</th>
+                              <th className="p-2.5">شهریه (تا {state.selectedFinanceMonth})</th>
+                              <th className="p-2.5">تخفیف</th>
+                              <th className="p-2.5">پرداخت</th>
+                              <th className="p-2.5">کیف پول</th>
+                              <th className="p-2.5 rounded-tl-xl">مانده بدهی</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredFinanceReportStudents.length === 0 ? (
+                              <tr>
+                                <td colSpan="6" className="p-5 text-center text-gray-500">
+                                  موردی با این فیلتر یافت نشد.
+                                </td>
+                              </tr>
+                            ) : (
+                              filteredFinanceReportStudents.map(function (st) {
+                                const ch = computeChainLedger(
+                                  st,
+                                  state.discounts,
+                                  state.selectedFinanceMonth
+                                );
+                                return (
+                                  <tr key={st.id} className="border-b border-cream-200">
+                                    <td className="p-2.5 font-extrabold">
+                                      {st.firstName} {st.lastName}
+                                      {ch.anyPriorDebt && (
+                                        <span className="mr-2 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px]">
+                                          بدهی ماه قبل
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td className="p-2.5">{formatMoney(ch.totalNetFee)}</td>
+                                    <td className="p-2.5 text-amber-900 font-bold">
+                                      {formatMoney(ch.totalDiscount)}
+                                    </td>
+                                    <td className="p-2.5 text-emerald-800 font-bold">
+                                      {formatMoney(ch.totalPaid)}
+                                    </td>
+                                    <td className="p-2.5 text-blue-800 font-bold">
+                                      {formatMoney(ch.totalWalletApplied)}
+                                    </td>
+                                    <td className="p-2.5 text-red-700 font-bold">
+                                      {formatMoney(ch.finalDebt)}
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  {reportCategory === 'wallet' && (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-right border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-slate-800 text-white">
+                            <th className="p-2.5 rounded-tr-xl">قرآن‌آموز</th>
+                            <th className="p-2.5">پاداش</th>
+                            <th className="p-2.5">اضافه پرداخت</th>
+                            <th className="p-2.5">دستی</th>
+                            <th className="p-2.5 rounded-tl-xl">کل</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {state.students.map(function (st) {
+                            const wl = computeWalletSummary(st);
+                            return (
+                              <tr key={st.id} className="border-b border-cream-200">
+                                <td className="p-2.5 font-extrabold">
+                                  {st.firstName} {st.lastName}
+                                </td>
+                                <td className="p-2.5">{formatMoney(wl.rewardBalance)}</td>
+                                <td className="p-2.5">{formatMoney(wl.overpaymentBalance)}</td>
+                                <td className="p-2.5">{formatMoney(wl.manualBalance)}</td>
+                                <td className="p-2.5 font-black">{formatMoney(wl.totalBalance)}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {reportCategory === 'notes_homeworks' && (
+                    <div className="space-y-3">
+                      {state.students.map(function (st) {
+                        return (
+                          <div key={st.id} className="p-3.5 rounded-xl bg-cream-50 border border-cream-200 text-xs space-y-1">
+                            <p className="font-black text-emerald-950">
+                              {st.firstName} {st.lastName} — تکلیف: {formatNumber((st.homeworks || []).length)} | یادداشت:{' '}
+                              {formatNumber((st.notes || []).length)}
+                            </p>
+                            {(st.homeworks || []).map(function (h) {
+                              return (
+                                <p key={h.id} className="text-gray-700 pr-2">
+                                  • ({h.month}) {h.title} [{toPersianDigits(h.createdAt)}]
+                                </p>
+                              );
+                            })}
+                            {(st.notes || []).map(function (n) {
+                              return (
+                                <p key={n.id} className="text-emerald-900 pr-2">
+                                  • ({n.type === 'educational' ? 'آموزشی' : 'انضباطی'}) {n.text} [
+                                  {toPersianDigits(n.dateTime)}]
+                                </p>
+                              );
+                            })}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -5393,6 +5632,35 @@
                           setAdminPassInput(e.target.value);
                         }}
                         className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  {/* ۶. لینک ارجاع به صفحه قرآن */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-cream-200">
+                    <div>
+                      <label className="block text-xs font-bold mb-1">عنوان لینک صفحه قرآن</label>
+                      <input
+                        type="text"
+                        value={quranTitleInput}
+                        onChange={function (e) {
+                          setQuranTitleInput(e.target.value);
+                        }}
+                        placeholder="صفحه قرآن کریم"
+                        className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-bold mb-1">آدرس صفحه قرآن (گوش دادن و دیدن)</label>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={quranUrlInput}
+                        onChange={function (e) {
+                          setQuranUrlInput(e.target.value);
+                        }}
+                        placeholder="https://..."
+                        className="w-full px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs font-mono text-left"
                       />
                     </div>
                   </div>
@@ -5576,7 +5844,6 @@
                   </button>
                 </div>
 
-                {/* ویرایش مشخصات قرآن‌آموز */}
                 <div className="bg-white rounded-2xl p-4 border border-cream-200 space-y-3">
                   <h4 className="text-xs sm:text-sm font-black">ویرایش مشخصات</h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -5942,7 +6209,7 @@
                         onClick={function () {
                           handleAddHomework(profileStudent.id);
                         }}
-                        className="w-full py-1.5 px-3 rounded-xl bg-gold-600 hover:bg-gold-700 text-white text-xs font-extrabold cursor-pointer"
+                        className="w-full py-1.5 px-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold cursor-pointer"
                       >
                         ثبت تکلیف
                       </button>
@@ -5957,19 +6224,25 @@
                           className="p-2.5 rounded-xl bg-cream-50 border border-cream-200 flex flex-wrap items-center justify-between gap-2 text-xs"
                         >
                           <div>
-                            <span className="font-extrabold">{hw.title}</span> ({hw.month})
+                            <span className="font-extrabold">
+                              {hw.title} ({hw.month})
+                            </span>
                             {hw.description ? ' — ' + hw.description : ''}
-                            <span className="block text-[11px] text-gray-500">
-                              ثبت: {toPersianDigits(hw.createdAt)}
+                            <span className="text-[11px] text-gray-500 mr-2">
+                              [{toPersianDigits(hw.createdAt)}]
                             </span>
                           </div>
                           <div className="flex items-center gap-1.5">
                             <select
-                              value={hw.status}
+                              value={hw.status || 'in_progress'}
                               onChange={function (e) {
-                                handleUpdateHomeworkStatus(profileStudent.id, hw.id, e.target.value);
+                                handleUpdateHomeworkStatus(
+                                  profileStudent.id,
+                                  hw.id,
+                                  e.target.value
+                                );
                               }}
-                              className="px-2 py-1 rounded-lg bg-white border border-gray-300 text-[11px] font-bold"
+                              className="px-2 py-0.5 rounded bg-white border border-gray-300 text-[11px] font-bold"
                             >
                               <option value="in_progress">در حال انجام</option>
                               <option value="done">انجام شده</option>
@@ -5980,7 +6253,7 @@
                               onClick={function () {
                                 handleDeleteHomework(profileStudent.id, hw.id);
                               }}
-                              className="px-2 py-1 rounded-lg bg-red-100 text-red-800 text-[11px] font-bold cursor-pointer"
+                              className="px-2 py-0.5 rounded bg-red-100 text-red-800 text-[11px] font-bold cursor-pointer"
                             >
                               حذف
                             </button>
@@ -5993,64 +6266,71 @@
 
                 <div className="bg-white rounded-2xl p-4 border border-cream-200 space-y-3">
                   <h4 className="text-xs sm:text-sm font-black">پیامک</h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <select
-                      value={smsTemplateKey}
-                      onChange={function (e) {
-                        setSmsTemplateKey(e.target.value);
-                      }}
-                      className="px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs font-bold"
-                    >
-                      <option value="discount">طرح تخفیف</option>
-                      <option value="tuition">وضعیت شهریه و کیف پول</option>
-                      <option value="occasion">مناسبتی</option>
-                    </select>
-                    <input
-                      type="text"
-                      value={smsCustomText}
-                      onChange={function (e) {
-                        setSmsCustomText(e.target.value);
-                      }}
-                      placeholder="متن دلخواه"
-                      className="sm:col-span-2 px-3 py-2 rounded-xl bg-cream-50 border border-gray-300 text-xs"
-                    />
-                  </div>
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      onClick={function () {
-                        handleSendSms(profileStudent.id);
-                      }}
-                      className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold cursor-pointer"
-                    >
-                      ارسال
-                    </button>
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
+                    <div>
+                      <label className="block text-[11px] font-bold mb-1">قالب</label>
+                      <select
+                        value={smsTemplateKey}
+                        onChange={function (e) {
+                          setSmsTemplateKey(e.target.value);
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-xl bg-cream-50 border border-gray-300 text-xs font-bold"
+                      >
+                        <option value="discount">تخفیف</option>
+                        <option value="tuition">شهریه و کیف پول</option>
+                        <option value="occasion">مناسبتی</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-bold mb-1">متن دلخواه</label>
+                      <input
+                        type="text"
+                        value={smsCustomText}
+                        onChange={function (e) {
+                          setSmsCustomText(e.target.value);
+                        }}
+                        className="w-full px-3 py-1.5 rounded-xl bg-cream-50 border border-gray-300 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <button
+                        type="button"
+                        onClick={function () {
+                          handleSendSms(profileStudent.id);
+                        }}
+                        className="w-full py-1.5 px-3 rounded-xl bg-gold-600 hover:bg-gold-700 text-white text-xs font-extrabold cursor-pointer"
+                      >
+                        ارسال پیامک
+                      </button>
+                    </div>
                   </div>
 
-                  {(profileStudent.smsHistory || []).map(function (sms) {
-                    return (
-                      <div
-                        key={sms.id}
-                        className="p-2.5 rounded-xl bg-emerald-50/60 border border-emerald-200 flex items-start justify-between gap-2 text-xs"
-                      >
-                        <div>
-                          <p className="font-bold text-emerald-950">
-                            {sms.title} — <span className="text-[11px] text-gray-500">{toPersianDigits(sms.sentAt)}</span>
-                          </p>
-                          <p className="text-gray-800 mt-1">{sms.text}</p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={function () {
-                            handleDeleteSmsLog(profileStudent.id, sms.id);
-                          }}
-                          className="px-2 py-0.5 rounded bg-red-100 text-red-800 text-[11px] font-bold cursor-pointer"
+                  <div className="space-y-2 pt-1">
+                    {(profileStudent.smsHistory || []).map(function (sms) {
+                      return (
+                        <div
+                          key={sms.id}
+                          className="p-2.5 rounded-xl bg-cream-50 border border-cream-200 flex items-center justify-between gap-2 text-xs"
                         >
-                          حذف
-                        </button>
-                      </div>
-                    );
-                  })}
+                          <div>
+                            <span className="font-extrabold">[{sms.title}]</span> {sms.text}{' '}
+                            <span className="text-[11px] text-gray-500">
+                              ({toPersianDigits(sms.sentAt)})
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={function () {
+                              handleDeleteSmsLog(profileStudent.id, sms.id);
+                            }}
+                            className="px-2 py-0.5 rounded bg-red-100 text-red-800 text-[11px] font-bold cursor-pointer"
+                          >
+                            حذف
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             </div>
@@ -6059,24 +6339,18 @@
       );
     }
 
-    function RootWrapper() {
-      const [resetCounter, setResetCounter] = useState(0);
-      return (
-        <ErrorBoundary
-          onResetState={function () {
-            setResetCounter(function (c) {
-              return c + 1;
-            });
-          }}
-        >
-          <QuranAcademyApp key={resetCounter} />
+    const rootEl = document.getElementById('root');
+    const root = ReactDOM.createRoot(rootEl);
+
+    function renderAppTree() {
+      root.render(
+        <ErrorBoundary onResetState={renderAppTree}>
+          <QuranAcademyApp />
         </ErrorBoundary>
       );
     }
 
-    const rootElement = document.getElementById('root');
-    const reactRoot = ReactDOM.createRoot(rootElement);
-    reactRoot.render(<RootWrapper />);
+    renderAppTree();
   </script>
 </body>
 </html>
