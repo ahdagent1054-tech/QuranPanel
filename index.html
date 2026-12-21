@@ -433,6 +433,9 @@
           grossDue: grossDue,
           cashPaid: cashPaid,
           walletApplied: walletApplied,
+          walletRewardApplied: Math.max(0, Number(paymentObj.walletRewardApplied) || 0),
+          walletOverpayApplied: Math.max(0, Number(paymentObj.walletOverpayApplied) || 0),
+          walletManualApplied: Math.max(0, Number(paymentObj.walletManualApplied) || 0),
           paidAmount: totalSettled,
           overpaymentFromMonth: Math.max(0, Number(paymentObj.overpaymentFromMonth) || 0),
           method: paymentObj.method || '-',
@@ -739,7 +742,7 @@
 
       const [loginUsername, setLoginUsername] = useState('');
       const [loginPassword, setLoginPassword] = useState('');
-      const [familySelectedId, setFamilySelectedId] = useState(state.activeFamilyStudentId || 'st-1');
+      const [familySelectedId, setFamilySelectedId] = useState(state.activeFamilyStudentId || '');
       const [familyPassInput, setFamilyPassInput] = useState('');
       const [sharedFamilyCodeInput, setSharedFamilyCodeInput] = useState('');
 
@@ -756,7 +759,7 @@
       const [familyBulkPayNote, setFamilyBulkPayNote] = useState('');
 
       // ثبت پرداخت خانوادگی در منوی شهریه و کیف پول (با حفظ کیف پول مجزای هر فرد)
-      const [adminFamilyPayStudentId, setAdminFamilyPayStudentId] = useState('st-1');
+      const [adminFamilyPayStudentId, setAdminFamilyPayStudentId] = useState('');
       const [adminFamilyPayAmount, setAdminFamilyPayAmount] = useState('');
       const [adminFamilyPayMethod, setAdminFamilyPayMethod] = useState('کارت به کارت');
       const [adminFamilyPayNote, setAdminFamilyPayNote] = useState('');
@@ -816,7 +819,7 @@
       const [payMethodMap, setPayMethodMap] = useState({});
       const [applyWalletSourceMap, setApplyWalletSourceMap] = useState({});
       const [applyWalletAmountMap, setApplyWalletAmountMap] = useState({});
-      const [walletStudentId, setWalletStudentId] = useState('st-1');
+      const [walletStudentId, setWalletStudentId] = useState('');
       const [walletActionType, setWalletActionType] = useState('add_manual');
       const [walletAmountInput, setWalletAmountInput] = useState('');
       const [walletDescInput, setWalletDescInput] = useState('');
@@ -1691,7 +1694,7 @@
               return Object.assign({}, merged, {
                 isLoggedIn: prev.isLoggedIn,
                 activePortalMode: prev.activePortalMode,
-                activeFamilyStudentId: prev.activeFamilyStudentId,
+                activeFamilyStudentId: prev.activeFamilyStudentId || (merged.students[0] ? merged.students[0].id : ''),
                 familyLoginType: prev.familyLoginType,
                 activeTab: prev.activeTab,
                 sync: Object.assign({}, merged.sync, {
@@ -1808,7 +1811,20 @@
       }
 
       useEffect(function () {
-        if (hasFetchedCloudRef.current) return;
+        if (!Array.isArray(state.students) || state.students.length === 0) return;
+        const firstId = state.students[0].id;
+        if (!familySelectedId || !state.students.some(function (s) { return s.id === familySelectedId; })) {
+          setFamilySelectedId(firstId);
+        }
+        if (!adminFamilyPayStudentId || !state.students.some(function (s) { return s.id === adminFamilyPayStudentId; })) {
+          setAdminFamilyPayStudentId(firstId);
+        }
+        if (!walletStudentId || !state.students.some(function (s) { return s.id === walletStudentId; })) {
+          setWalletStudentId(firstId);
+        }
+      }, [state.students]);
+
+      useEffect(function () {
         hasFetchedCloudRef.current = true;
         const initialUrl = (state.sync && state.sync.webAppUrl) || DEFAULT_GAS_WEBAPP_URL;
         if (hasPendingChangesRef.current) {
@@ -2254,6 +2270,15 @@
                 [monthName]: {
                   paid: Number(prevObj.paid) || 0,
                   walletApplied: (Number(prevObj.walletApplied) || 0) + amountToApply,
+                  walletRewardApplied:
+                    (Number(prevObj.walletRewardApplied) || 0) +
+                    (sourceType === 'reward' ? amountToApply : 0),
+                  walletOverpayApplied:
+                    (Number(prevObj.walletOverpayApplied) || 0) +
+                    (sourceType === 'overpayment' ? amountToApply : 0),
+                  walletManualApplied:
+                    (Number(prevObj.walletManualApplied) || 0) +
+                    (sourceType === 'manual' ? amountToApply : 0),
                   overpaymentFromMonth: Number(prevObj.overpaymentFromMonth) || 0,
                   method:
                     prevObj.method && prevObj.method !== '-'
@@ -3321,6 +3346,15 @@
                 [monthName]: {
                   paid: Number(prevObj.paid) || 0,
                   walletApplied: (Number(prevObj.walletApplied) || 0) + amountToApply,
+                  walletRewardApplied:
+                    (Number(prevObj.walletRewardApplied) || 0) +
+                    (sourceType === 'reward' ? amountToApply : 0),
+                  walletOverpayApplied:
+                    (Number(prevObj.walletOverpayApplied) || 0) +
+                    (sourceType === 'overpayment' ? amountToApply : 0),
+                  walletManualApplied:
+                    (Number(prevObj.walletManualApplied) || 0) +
+                    (sourceType === 'manual' ? amountToApply : 0),
                   overpaymentFromMonth: Number(prevObj.overpaymentFromMonth) || 0,
                   method:
                     prevObj.method && prevObj.method !== '-'
@@ -3673,8 +3707,11 @@
 
       function handleRestoreSnapshot(snap) {
         if (!snap || !snap.data) return;
-        setState(Object.assign({}, normalizeLoadedState(snap.data), { isLoggedIn: true }));
-        notify('پشتیبان بازیابی شد.');
+        const restored = Object.assign({}, normalizeLoadedState(snap.data), { isLoggedIn: true });
+        setState(restored);
+        const u = (restored.sync && restored.sync.webAppUrl) || DEFAULT_GAS_WEBAPP_URL;
+        pushToGoogleSheets(restored, u, false, true);
+        notify('پشتیبان بازیابی و روی سرور ثبت شد.');
       }
 
       function handleDeleteSnapshot(snapId) {
@@ -3697,8 +3734,11 @@
               notify('فایل معتبر نیست.', 'error');
               return;
             }
-            setState(Object.assign({}, normalizeLoadedState(parsed), { isLoggedIn: true }));
-            notify('اطلاعات بازیابی شد.');
+            const restored = Object.assign({}, normalizeLoadedState(parsed), { isLoggedIn: true });
+            setState(restored);
+            const u = (restored.sync && restored.sync.webAppUrl) || DEFAULT_GAS_WEBAPP_URL;
+            pushToGoogleSheets(restored, u, false, true);
+            notify('اطلاعات بازیابی و روی سرور ثبت شد.');
           } catch (err) {
             notify('خطا در خواندن فایل.', 'error');
           }
@@ -4599,7 +4639,16 @@
                               </td>
                               <td className="p-2.5 font-bold">{formatMoney(r.netMonthFee)}</td>
                               <td className="p-2.5 text-emerald-800 font-bold">{formatMoney(r.cashPaid)}</td>
-                              <td className="p-2.5 text-blue-800 font-bold">{formatMoney(r.walletApplied)}</td>
+                              <td className="p-2.5 text-blue-800 font-bold">
+                                <div>{formatMoney(r.walletApplied)}</div>
+                                {r.walletApplied > 0 && (
+                                  <div className="text-[10px] text-gray-600 font-normal space-y-0.5 mt-0.5">
+                                    {r.walletRewardApplied > 0 && <div>پاداش: {formatMoney(r.walletRewardApplied)}</div>}
+                                    {r.walletOverpayApplied > 0 && <div>مازاد: {formatMoney(r.walletOverpayApplied)}</div>}
+                                    {r.walletManualApplied > 0 && <div>دستی: {formatMoney(r.walletManualApplied)}</div>}
+                                  </div>
+                                )}
+                              </td>
                               <td className="p-2.5 font-extrabold">
                                 {r.closingDebt > 0 ? (
                                   <div className="flex flex-wrap items-center gap-1.5">
@@ -6539,6 +6588,14 @@
                                     <div className="font-bold text-emerald-800">
                                       {formatMoney(row ? row.paidAmount : 0)}
                                     </div>
+                                    {row && row.paidAmount > 0 && (
+                                      <div className="text-[10px] text-gray-600 space-y-0.5 mt-0.5">
+                                        <div>نقد/کارت: {formatMoney(row.cashPaid)}</div>
+                                        {row.walletRewardApplied > 0 && <div>پاداش: {formatMoney(row.walletRewardApplied)}</div>}
+                                        {row.walletOverpayApplied > 0 && <div>مازاد: {formatMoney(row.walletOverpayApplied)}</div>}
+                                        {row.walletManualApplied > 0 && <div>دستی: {formatMoney(row.walletManualApplied)}</div>}
+                                      </div>
+                                    )}
                                     {row && row.paidAmount > 0 && (
                                       <button
                                         type="button"
