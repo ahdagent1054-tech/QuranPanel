@@ -1680,6 +1680,10 @@
       const serverRevisionRef = useRef(0);
       const hasPendingChangesRef = useRef(false);
       const isPushingRef = useRef(false);
+      const latestStateRef = useRef(state);
+      const queuedPushRef = useRef(null);
+
+      latestStateRef.current = state;
 
       function markPendingSync(flag) {
         hasPendingChangesRef.current = Boolean(flag);
@@ -1712,16 +1716,105 @@
         return null;
       }
 
-      async function pullFromGoogleSheets(targetUrl, silent, forceApply) {
+      function mergeListByIdSafe(incomingList, localList, preferLocalPending) {
+        const incoming = Array.isArray(incomingList) ? incomingList : [];
+        const local = Array.isArray(localList) ? localList : [];
+        const incomingById = {};
+        incoming.forEach(function (item) {
+          if (item && item.id) incomingById[item.id] = item;
+        });
+
+        const merged = incoming.map(function (inc) {
+          const loc = inc && inc.id ? local.find(function (x) { return x && x.id === inc.id; }) : null;
+          if (!loc) return inc;
+          if (preferLocalPending && loc.status === 'pending' && inc.status !== 'approved' && inc.status !== 'rejected') {
+            return Object.assign({}, inc, loc);
+          }
+          return inc;
+        });
+
+        local.forEach(function (loc) {
+          if (!loc || !loc.id || incomingById[loc.id]) return;
+          if (preferLocalPending && loc.status === 'pending') {
+            merged.unshift(loc);
+          }
+        });
+
+        return merged;
+      }
+
+      function mergeIncomingStateSafe(incomingRaw, prevState, forceApply) {
+        const normalized = normalizeLoadedState(incomingRaw);
+        if (forceApply) return normalized;
+
+        const keepPending = hasPendingChangesRef.current || Boolean(queuedPushRef.current);
+        const mergedGiftRequests = mergeListByIdSafe(
+          normalized.giftRequests,
+          prevState.giftRequests,
+          keepPending
+        );
+        const mergedPaymentClaims = mergeListByIdSafe(
+          normalized.paymentClaims,
+          prevState.paymentClaims,
+          keepPending
+        );
+
+        const mergedStudents = normalized.students.map(function (incSt) {
+          const prevSt = (prevState.students || []).find(function (s) { return s.id === incSt.id; });
+          if (!prevSt || !keepPending) return incSt;
+          return Object.assign({}, incSt, {
+            giftHistory: mergeListByIdSafe(incSt.giftHistory, prevSt.giftHistory, true)
+          });
+        });
+
+        return Object.assign({}, normalized, {
+          students: mergedStudents,
+          giftRequests: mergedGiftRequests,
+          paymentClaims: mergedPaymentClaims
+        });
+      }
+
+      function enqueuePush(stateToSend, targetUrl, silent, forceOverwrite, delayMs) {
         const cleanUrl = (
           targetUrl ||
-          (state.sync && state.sync.webAppUrl) ||
+          (stateToSend && stateToSend.sync && stateToSend.sync.webAppUrl) ||
           DEFAULT_GAS_WEBAPP_URL
         ).trim();
         if (!cleanUrl) return;
 
-        if (hasPendingChangesRef.current && !forceApply) {
-          await pushToGoogleSheets(state, cleanUrl, true, false);
+        markPendingSync(true);
+
+        const prevQ = queuedPushRef.current;
+        queuedPushRef.current = {
+          state: stateToSend || latestStateRef.current,
+          url: cleanUrl,
+          silent: prevQ ? (prevQ.silent && silent) : Boolean(silent),
+          forceOverwrite: Boolean((prevQ && prevQ.forceOverwrite) || forceOverwrite)
+        };
+
+        if (pushTimerRef.current) {
+          window.clearTimeout(pushTimerRef.current);
+        }
+        pushTimerRef.current = window.setTimeout(function () {
+          pushTimerRef.current = null;
+          const job = queuedPushRef.current;
+          if (!job || isPushingRef.current) return;
+          queuedPushRef.current = null;
+          pushToGoogleSheets(job.state, job.url, job.silent, job.forceOverwrite);
+        }, Math.max(0, Number(delayMs) || 0));
+      }
+
+      async function pullFromGoogleSheets(targetUrl, silent, forceApply) {
+        const currentState = latestStateRef.current;
+        const cleanUrl = (
+          targetUrl ||
+          (currentState.sync && currentState.sync.webAppUrl) ||
+          DEFAULT_GAS_WEBAPP_URL
+        ).trim();
+        if (!cleanUrl) return;
+
+        if ((hasPendingChangesRef.current || queuedPushRef.current) && !forceApply) {
+          enqueuePush(currentState, cleanUrl, true, false, 0);
           return;
         }
 
@@ -1746,10 +1839,16 @@
 
             const stamp = getNowPersianStamp(activeYear);
             skipNextAutoPushRef.current = true;
-            markPendingSync(false);
 
             setState(function (prev) {
-              const merged = normalizeLoadedState(extracted.state);
+              const merged = mergeIncomingStateSafe(extracted.state, prev, Boolean(forceApply));
+              const stillHasPending =
+                ((merged.giftRequests || []).some(function (r) { return r && r.status === 'pending'; }) ||
+                 (merged.paymentClaims || []).some(function (c) { return c && c.status === 'pending'; })) &&
+                hasPendingChangesRef.current;
+              if (!stillHasPending && !queuedPushRef.current) {
+                markPendingSync(false);
+              }
               return Object.assign({}, merged, {
                 isLoggedIn: prev.isLoggedIn,
                 activePortalMode: prev.activePortalMode,
@@ -1785,28 +1884,23 @@
       }
 
       async function pushToGoogleSheets(stateToSend, targetUrl, silent, forceOverwrite) {
+        const effectiveState = stateToSend || latestStateRef.current;
         const cleanUrl = (
           targetUrl ||
-          (stateToSend && stateToSend.sync && stateToSend.sync.webAppUrl) ||
+          (effectiveState && effectiveState.sync && effectiveState.sync.webAppUrl) ||
           DEFAULT_GAS_WEBAPP_URL
         ).trim();
         if (!cleanUrl) return;
+
         if (isPushingRef.current) {
-          if (forceOverwrite) {
-            queuedForcePushRef.current = {
-              state: stateToSend,
-              url: cleanUrl,
-              silent: silent,
-              forceOverwrite: true
-            };
-          }
+          enqueuePush(effectiveState, cleanUrl, silent, forceOverwrite, 250);
           return;
         }
 
         isPushingRef.current = true;
         try {
           if (!silent) setSyncStatus('syncing');
-          const payloadState = Object.assign({}, stateToSend, { isLoggedIn: false });
+          const payloadState = Object.assign({}, effectiveState, { isLoggedIn: false });
           const bodyString = JSON.stringify({
             state: payloadState,
             baseRevision: serverRevisionRef.current || 0,
@@ -1843,12 +1937,7 @@
                 'لغو (Cancel): دریافت آخرین اطلاعات از شیت'
               );
               if (overwrite) {
-                queuedForcePushRef.current = {
-                  state: stateToSend,
-                  url: cleanUrl,
-                  silent: silent,
-                  forceOverwrite: true
-                };
+                enqueuePush(latestStateRef.current, cleanUrl, silent, true, 150);
                 return;
               } else {
                 isPushingRef.current = false;
@@ -1866,9 +1955,11 @@
             saveServerRevision(resultJson.revision);
           }
 
-          markPendingSync(false);
+          if (!queuedPushRef.current) {
+            markPendingSync(false);
+          }
           const stamp = getNowPersianStamp(
-            (stateToSend && stateToSend.academicYear) || activeYear
+            (effectiveState && effectiveState.academicYear) || activeYear
           );
           setLastSyncStamp(stamp);
           setSyncStatus('online');
@@ -1884,9 +1975,9 @@
           }
         } finally {
           isPushingRef.current = false;
-          const queued = queuedForcePushRef.current;
-          queuedForcePushRef.current = null;
+          const queued = queuedPushRef.current;
           if (queued) {
+            queuedPushRef.current = null;
             window.setTimeout(function () {
               pushToGoogleSheets(queued.state, queued.url, queued.silent, queued.forceOverwrite);
             }, 150);
@@ -1917,8 +2008,6 @@
 
       useEffect(
         function () {
-          // ذخیره‌سازی فقط روی Google Sheets انجام می‌شود (بدون کش localStorage)
-
           if (skipNextAutoPushRef.current) {
             skipNextAutoPushRef.current = false;
             return;
@@ -1930,16 +2019,12 @@
           const url = (state.sync && state.sync.webAppUrl) || DEFAULT_GAS_WEBAPP_URL;
           if (!shouldAutoSync || !url) return;
 
-          if (pushTimerRef.current) {
-            window.clearTimeout(pushTimerRef.current);
-          }
-          pushTimerRef.current = window.setTimeout(function () {
-            pushToGoogleSheets(state, url, true, false);
-          }, 800);
+          enqueuePush(state, url, true, false, 800);
 
           return function () {
             if (pushTimerRef.current) {
               window.clearTimeout(pushTimerRef.current);
+              pushTimerRef.current = null;
             }
           };
         },
@@ -1947,16 +2032,15 @@
       );
 
       useEffect(function () {
-        const url = (state.sync && state.sync.webAppUrl) || DEFAULT_GAS_WEBAPP_URL;
-
         function handleOnlineOrFocus() {
+          const url = (latestStateRef.current.sync && latestStateRef.current.sync.webAppUrl) || DEFAULT_GAS_WEBAPP_URL;
           if (Date.now() < ignoreNextVisibilityPullRef.current) return;
-          if (hasPendingChangesRef.current || queuedForcePushRef.current) {
-            const q = queuedForcePushRef.current;
+          if (hasPendingChangesRef.current || queuedPushRef.current) {
+            const q = queuedPushRef.current;
             if (q) {
               pushToGoogleSheets(q.state, q.url, q.silent, q.forceOverwrite);
             } else {
-              pushToGoogleSheets(state, url, true, false);
+              pushToGoogleSheets(latestStateRef.current, url, true, false);
             }
           } else if (document.visibilityState === 'visible') {
             pullFromGoogleSheets(url, true, false);
@@ -1964,7 +2048,7 @@
         }
 
         function handleBeforeUnload(e) {
-          if (hasPendingChangesRef.current || isPushingRef.current) {
+          if (hasPendingChangesRef.current || isPushingRef.current || queuedPushRef.current) {
             e.preventDefault();
             e.returnValue = 'تغییراتی در حال ارسال به شیت است.';
           }
@@ -1976,8 +2060,9 @@
 
         const intervalId = window.setInterval(function () {
           if (document.visibilityState === 'visible') {
-            if (hasPendingChangesRef.current) {
-              pushToGoogleSheets(state, url, true, false);
+            const url = (latestStateRef.current.sync && latestStateRef.current.sync.webAppUrl) || DEFAULT_GAS_WEBAPP_URL;
+            if (hasPendingChangesRef.current || queuedPushRef.current) {
+              pushToGoogleSheets(latestStateRef.current, url, true, false);
             } else {
               pullFromGoogleSheets(url, true, false);
             }
@@ -1990,7 +2075,7 @@
           window.removeEventListener('beforeunload', handleBeforeUnload);
           window.clearInterval(intervalId);
         };
-      }, [state]);
+      }, []);
 
       useEffect(
         function () {
@@ -2430,9 +2515,7 @@
             return Object.assign({}, r, { status: 'approved', processedAt: processedAtNow });
           })
         });
-        window.setTimeout(function () {
-          pushToGoogleSheets(updatedForSync, syncUrl, true, true);
-        }, 150);
+        enqueuePush(updatedForSync, syncUrl, true, true, 0);
         notify('درخواست هدیه تایید و در شیت ثبت شد.');
       }
 
