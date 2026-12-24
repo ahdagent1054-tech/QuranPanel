@@ -1677,32 +1677,18 @@
       const PENDING_SYNC_KEY = 'baghiat_quran_pending_sync_v1';
       const REVISION_STORAGE_KEY = 'baghiat_quran_revision_v1';
 
-      const serverRevisionRef = useRef(
-        Number(localStorage.getItem(REVISION_STORAGE_KEY) || 0)
-      );
-      const hasPendingChangesRef = useRef(
-        localStorage.getItem(PENDING_SYNC_KEY) === '1'
-      );
+      const serverRevisionRef = useRef(0);
+      const hasPendingChangesRef = useRef(false);
       const isPushingRef = useRef(false);
 
       function markPendingSync(flag) {
         hasPendingChangesRef.current = Boolean(flag);
-        try {
-          if (flag) {
-            localStorage.setItem(PENDING_SYNC_KEY, '1');
-          } else {
-            localStorage.removeItem(PENDING_SYNC_KEY);
-          }
-        } catch (e) {}
       }
 
       function saveServerRevision(rev) {
         const num = Number(rev || 0);
         if (num > 0) {
           serverRevisionRef.current = num;
-          try {
-            localStorage.setItem(REVISION_STORAGE_KEY, String(num));
-          } catch (e) {}
         }
       }
 
@@ -3874,16 +3860,45 @@
         notify('پشتیبان سریع ذخیره شد.');
       }
 
-      function handleRestoreSnapshot(snap) {
+      async function handleRestoreSnapshot(snap) {
         if (!snap || !snap.data) return;
         if (pushTimerRef.current) window.clearTimeout(pushTimerRef.current);
         skipNextAutoPushRef.current = true;
-        markPendingSync(true);
         const restored = Object.assign({}, normalizeLoadedState(snap.data), { isLoggedIn: true });
-        setState(restored);
-        const u = (restored.sync && restored.sync.webAppUrl) || DEFAULT_GAS_WEBAPP_URL;
-        pushToGoogleSheets(restored, u, false, true);
-        notify('پشتیبان بازیابی و روی سرور ثبت شد.');
+        const u = ((restored.sync && restored.sync.webAppUrl) || DEFAULT_GAS_WEBAPP_URL).trim();
+        try {
+          setSyncStatus('syncing');
+          const res = await fetch(u, {
+            method: 'POST',
+            redirect: 'follow',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              state: Object.assign({}, restored, { isLoggedIn: false }),
+              baseRevision: serverRevisionRef.current || 0,
+              forceOverwrite: true,
+              mode: 'force_replace',
+              action: 'restore_snapshot',
+              clientLabel: navigator.platform || 'browser'
+            })
+          });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const resultJson = await res.json();
+          if (!resultJson || !resultJson.ok) {
+            throw new Error((resultJson && resultJson.error) || 'ثبت در شیت ناموفق بود');
+          }
+          if (resultJson.viewSynced === false) {
+            throw new Error('خطا در تب Students_View: ' + (resultJson.viewError || ''));
+          }
+          if (resultJson.serverRevision) saveServerRevision(resultJson.serverRevision);
+          markPendingSync(false);
+          setState(restored);
+          setSyncStatus('synced');
+          notify('پشتیبان به‌طور کامل روی شیت و تب Students_View ثبت شد.');
+        } catch (err) {
+          markPendingSync(true);
+          setSyncStatus('offline');
+          notify('خطا در ثبت پشتیبان روی شیت: ' + (err && err.message ? err.message : err), 'error');
+        }
       }
 
       function handleDeleteSnapshot(snapId) {
@@ -3900,7 +3915,7 @@
         if (!file) return;
         ignoreNextVisibilityPullRef.current = Date.now() + 2500;
         const reader = new FileReader();
-        reader.onload = function (ev) {
+        reader.onload = async function (ev) {
           try {
             const parsed = JSON.parse(ev.target.result);
             if (!parsed || !Array.isArray(parsed.students)) {
@@ -3909,19 +3924,45 @@
             }
             if (pushTimerRef.current) window.clearTimeout(pushTimerRef.current);
             skipNextAutoPushRef.current = true;
-            markPendingSync(true);
             const curJalaliMonth = getCurrentJalaliMonthName();
             const restored = Object.assign({}, normalizeLoadedState(parsed), {
               isLoggedIn: true,
               selectedEduMonth: curJalaliMonth,
               selectedFinanceMonth: curJalaliMonth
             });
+            const u = ((restored.sync && restored.sync.webAppUrl) || DEFAULT_GAS_WEBAPP_URL).trim();
+            setSyncStatus('syncing');
+            const res = await fetch(u, {
+              method: 'POST',
+              redirect: 'follow',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify({
+                state: Object.assign({}, restored, { isLoggedIn: false }),
+                baseRevision: serverRevisionRef.current || 0,
+                forceOverwrite: true,
+                mode: 'force_replace',
+                action: 'restore_snapshot',
+                clientLabel: navigator.platform || 'browser'
+              })
+            });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const resultJson = await res.json();
+            if (!resultJson || !resultJson.ok) {
+              throw new Error((resultJson && resultJson.error) || 'ثبت در شیت ناموفق بود');
+            }
+            if (resultJson.viewSynced === false) {
+              throw new Error('خطا در به‌روزرسانی تب Students_View: ' + (resultJson.viewError || ''));
+            }
+            if (resultJson.serverRevision) saveServerRevision(resultJson.serverRevision);
+            markPendingSync(false);
             setState(restored);
-            const u = (restored.sync && restored.sync.webAppUrl) || DEFAULT_GAS_WEBAPP_URL;
-            pushToGoogleSheets(restored, u, false, true);
-            notify('اطلاعات بازیابی و روی سرور ثبت شد.');
+            setSnapshots([]);
+            setSyncStatus('synced');
+            notify('پشتیبان به‌طور کامل روی شیت و تب Students_View ثبت شد.');
           } catch (err) {
-            notify('خطا در خواندن فایل.', 'error');
+            markPendingSync(true);
+            setSyncStatus('offline');
+            notify('خطا در ثبت پشتیبان روی شیت: ' + (err && err.message ? err.message : err), 'error');
           }
         };
         reader.readAsText(file, 'utf-8');
@@ -8250,7 +8291,7 @@
       const [state, setState] = useState(loadInitialState);
       const [snapshots, setSnapshots] = useState(function () {
         try {
-          const raw = localStorage.getItem(BACKUPS_KEY);
+          const raw = null;
           const parsed = raw ? JSON.parse(raw) : [];
           return Array.isArray(parsed) ? parsed : [];
         } catch (e) {
