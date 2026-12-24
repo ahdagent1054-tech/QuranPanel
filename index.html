@@ -202,6 +202,58 @@
       return 'دی';
     }
 
+    function getCurrentJalaliYearPersian() {
+      try {
+        return new Intl.DateTimeFormat('fa-IR-u-ca-persian', { year: 'numeric' }).format(new Date());
+      } catch (e) {
+        return '۱۴۰۵';
+      }
+    }
+
+    function getFullPersianLiveStamp() {
+      try {
+        const now = new Date();
+        const dateStr = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+          weekday: 'long',
+          year: 'numeric',
+          month: 'long',
+          day: 'numeric'
+        }).format(now);
+        const timeStr = now.toLocaleTimeString('fa-IR', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit'
+        });
+        return dateStr + ' | ساعت ' + timeStr;
+      } catch (e) {
+        return getNowPersianStamp('۱۴۰۵');
+      }
+    }
+
+    function PersianClockBadge({ dark }) {
+      const [nowText, setNowText] = useState(getFullPersianLiveStamp);
+      useEffect(function () {
+        const id = window.setInterval(function () {
+          setNowText(getFullPersianLiveStamp());
+        }, 1000);
+        return function () {
+          window.clearInterval(id);
+        };
+      }, []);
+      return (
+        <span
+          className={
+            dark
+              ? 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-900/90 text-gold-200 border border-gold-400/40 text-[11px] font-bold whitespace-nowrap'
+              : 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-950 border border-emerald-200 text-[11px] font-bold whitespace-nowrap'
+          }
+        >
+          <span>🕒</span>
+          <span>{nowText}</span>
+        </span>
+      );
+    }
+
     function getNextRewardMonth(selectedMonth) {
       const idx = MONTHS.indexOf(selectedMonth);
       if (idx >= 0 && idx < MONTHS.length - 1) {
@@ -398,7 +450,8 @@
       const tariff = getBaseTariff(student);
       const limitIdx =
         upToMonth && MONTHS.indexOf(upToMonth) >= 0 ? MONTHS.indexOf(upToMonth) : MONTHS.length - 1;
-      let carryDebt = 0;
+      const priorExternalDebt = Math.max(0, Number(student.priorExternalDebt) || 0);
+      let carryDebt = priorExternalDebt;
       const rows = [];
 
       MONTHS.forEach(function (month, mIdx) {
@@ -474,12 +527,13 @@
 
       return {
         tariff: tariff,
+        priorExternalDebt: priorExternalDebt,
         rows: rows,
         totalPaid: totalPaid,
         totalNetFee: totalNetFee,
         totalDiscount: totalDiscount,
         totalWalletApplied: totalWalletApplied,
-        anyPriorDebt: anyPriorDebt,
+        anyPriorDebt: anyPriorDebt || priorExternalDebt > 0,
         finalDebt: lastRow.closingDebt
       };
     }
@@ -534,7 +588,7 @@
       searchQuery: '',
       selectedClassId: '',
       classSubTab: 'attendance',
-      academicYear: '۱۴۰۵',
+      academicYear: getCurrentJalaliYearPersian(),
       selectedEduMonth: getCurrentJalaliMonthName(),
       giftStarThreshold: 10,
       selectedFinanceMonth: getCurrentJalaliMonthName(),
@@ -586,6 +640,8 @@
       const rawNormalizedStudents = parsed.students.map(function (st) {
         const curWallet = st.wallet || {};
         return Object.assign({}, st, {
+          priorExternalDebt: Math.max(0, Number(st.priorExternalDebt) || 0),
+          priorExternalDebtNote: st.priorExternalDebtNote || '',
           giftHistory: Array.isArray(st.giftHistory) ? st.giftHistory : [],
           wallet: {
             rewardNextMonth: Math.max(0, Number(curWallet.rewardNextMonth) || 0),
@@ -801,6 +857,8 @@
       const [editHasSibling, setEditHasSibling] = useState(false);
       const [editSiblingInfo, setEditSiblingInfo] = useState('');
       const [editDiscountId, setEditDiscountId] = useState('');
+      const [editPriorDebt, setEditPriorDebt] = useState('0');
+      const [editPriorDebtNote, setEditPriorDebtNote] = useState('');
 
       const [noteType, setNoteType] = useState('educational');
       const [noteText, setNoteText] = useState('');
@@ -1318,6 +1376,8 @@
         setEditHasSibling(Boolean(st.hasSibling));
         setEditSiblingInfo(st.siblingInfo || '');
         setEditDiscountId(st.discountId || '');
+        setEditPriorDebt(String(Math.max(0, Number(st.priorExternalDebt) || 0)));
+        setEditPriorDebtNote(st.priorExternalDebtNote || '');
         setWithdrawDateInput(getTodayPersianDate(activeYear));
         setWithdrawMonthInput(st.withdrawMonth || state.selectedFinanceMonth || 'آذر');
       }
@@ -1344,7 +1404,9 @@
               isCovered: Boolean(editIsCovered),
               hasSibling: Boolean(editHasSibling),
               siblingInfo: editHasSibling ? editSiblingInfo.trim() : '',
-              discountId: editDiscountId || ''
+              discountId: editDiscountId || '',
+              priorExternalDebt: Math.max(0, Number(editPriorDebt) || 0),
+              priorExternalDebtNote: (editPriorDebtNote || '').trim()
             });
           });
           return Object.assign({}, prev, {
@@ -3848,7 +3910,12 @@
             if (pushTimerRef.current) window.clearTimeout(pushTimerRef.current);
             skipNextAutoPushRef.current = true;
             markPendingSync(true);
-            const restored = Object.assign({}, normalizeLoadedState(parsed), { isLoggedIn: true });
+            const curJalaliMonth = getCurrentJalaliMonthName();
+            const restored = Object.assign({}, normalizeLoadedState(parsed), {
+              isLoggedIn: true,
+              selectedEduMonth: curJalaliMonth,
+              selectedFinanceMonth: curJalaliMonth
+            });
             setState(restored);
             const u = (restored.sync && restored.sync.webAppUrl) || DEFAULT_GAS_WEBAPP_URL;
             pushToGoogleSheets(restored, u, false, true);
@@ -4184,7 +4251,8 @@
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <PersianClockBadge dark />
                   {qUrl && (
                     <a
                       href={qUrl}
@@ -5106,6 +5174,7 @@
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <PersianClockBadge dark />
                 {renderSyncBadge()}
                 <button
                   type="button"
@@ -7858,6 +7927,37 @@
                         className="px-2.5 py-1 rounded-lg bg-cream-50 border border-amber-300 text-xs flex-1 min-w-[180px]"
                       />
                     )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-2 border-t border-cream-200">
+                    <div>
+                      <label className="block font-bold mb-1 text-red-800">
+                        بدهی قبلی خارج از سیستم (تومان)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={editPriorDebt}
+                        onChange={function (e) {
+                          setEditPriorDebt(e.target.value);
+                        }}
+                        placeholder="مثلاً 150000"
+                        className="w-full px-3 py-1.5 rounded-xl bg-red-50/50 border border-red-200 font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">
+                        توضیح بدهی قبلی (اختیاری)
+                      </label>
+                      <input
+                        type="text"
+                        value={editPriorDebtNote}
+                        onChange={function (e) {
+                          setEditPriorDebtNote(e.target.value);
+                        }}
+                        placeholder="مثلاً مانده ترم گذشته"
+                        className="w-full px-3 py-1.5 rounded-xl bg-cream-50 border border-gray-300"
+                      />
+                    </div>
                   </div>
                   <div className="flex justify-end">
                     <button
