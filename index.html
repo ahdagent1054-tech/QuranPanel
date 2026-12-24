@@ -3671,7 +3671,19 @@
           notify('رمز باید حداقل ۴ کاراکتر باشد.', 'error');
           return;
         }
+        const currentStudent = state.students.find(function (s) {
+          return s.id === studentId;
+        });
+        if (!currentStudent) return;
+
+        const members = findFamilyMembers(currentStudent, state.students);
+        const isFamilyAccount = members.length > 1 || Boolean(currentStudent.hasSibling);
+        const memberIds = new Set(members.map(function (m) { return m.id; }));
+
         const duplicate = state.students.some(function (s) {
+          if (isFamilyAccount) {
+            return !memberIds.has(s.id) && String(s.familyCode || '').trim() === cleanPass;
+          }
           return s.id !== studentId && String(s.familyPassword || '').trim() === cleanPass;
         });
         if (duplicate) {
@@ -3682,8 +3694,11 @@
         setState(function (prev) {
           return Object.assign({}, prev, {
             students: prev.students.map(function (st) {
-              if (st.id === studentId) {
-                return Object.assign({}, st, { familyPassword: cleanPass });
+              if (isFamilyAccount && memberIds.has(st.id)) {
+                return Object.assign({}, st, { familyCode: cleanPass, familyPassword: '' });
+              }
+              if (!isFamilyAccount && st.id === studentId) {
+                return Object.assign({}, st, { familyPassword: cleanPass, familyCode: '' });
               }
               return st;
             })
