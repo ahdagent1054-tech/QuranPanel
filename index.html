@@ -3711,23 +3711,51 @@
 
       function handleWalletManualSubmit(e) {
         e.preventDefault();
-        const amt = Number(walletAmountInput) || 0;
+        const rawAmt = String(walletAmountInput || '').replace(/[۰-۹]/g, function (d) {
+          return String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+        }).replace(/[^0-9]/g, '');
+        const amt = Number(rawAmt) || 0;
         if (!walletStudentId || amt <= 0) {
-          notify('قرآن‌آموز و مبلغ را وارد کنید.', 'error');
+          notify('قرآن‌آموز و مبلغ معتبر را وارد کنید.', 'error');
           return;
         }
+
         const isAdd = walletActionType === 'add_manual';
+        const isReward = walletActionType === 'deduct_reward';
+        const targetStudent = state.students.find(function (s) { return s.id === walletStudentId; });
+        if (!targetStudent) return;
+
+        const wl = computeWalletSummary(targetStudent);
+        if (walletActionType === 'deduct_reward' && amt > wl.rewardBalance) {
+          notify('موجودی پاداش (' + formatMoney(wl.rewardBalance) + ') برای کسر این مبلغ کافی نیست.', 'error');
+          return;
+        }
+        if (walletActionType === 'deduct_manual' && amt > wl.manualBalance) {
+          notify('موجودی اعتبار دستی (' + formatMoney(wl.manualBalance) + ') برای کسر این مبلغ کافی نیست.', 'error');
+          return;
+        }
+
         const signedAmt = isAdd ? amt : -amt;
+        const category = isReward ? 'reward' : 'manual';
+        const typeLabel = isAdd
+          ? 'اعتبار دستی (+) منتظر اعمال'
+          : isReward
+          ? 'کسر از پاداش (-)'
+          : 'کسر از اعتبار دستی (-)';
         const desc =
           (walletDescInput || '').trim() ||
-          (isAdd ? 'اعتبار دستی (منتظر اعمال)' : 'کسر از اعتبار دستی');
+          (isAdd
+            ? 'افزودن اعتبار دستی (منتظر اعمال)'
+            : isReward
+            ? 'کسر دستی از موجودی پاداش'
+            : 'کسر دستی از اعتبار دستی');
 
         const entry = {
           id: 'wh-man-' + Date.now(),
           dateTime: getNowPersianStamp(activeYear),
           month: state.selectedFinanceMonth || 'آذر',
-          category: 'manual',
-          typeLabel: isAdd ? 'اعتبار دستی (+) منتظر اعمال' : 'کسر دستی (-)',
+          category: category,
+          typeLabel: typeLabel,
           desc: desc,
           amount: signedAmt
         };
@@ -3746,8 +3774,12 @@
                 };
                 return Object.assign({}, st, {
                   wallet: Object.assign({}, curW, {
+                    rewardNextMonth: isReward
+                      ? Math.max(0, (Number(curW.rewardNextMonth) || 0) - amt)
+                      : Number(curW.rewardNextMonth) || 0,
                     manualCredit: (Number(curW.manualCredit) || 0) + (isAdd ? amt : 0),
-                    manualDeduction: (Number(curW.manualDeduction) || 0) + (isAdd ? 0 : amt),
+                    manualDeduction:
+                      (Number(curW.manualDeduction) || 0) + (walletActionType === 'deduct_manual' ? amt : 0),
                     history: [entry].concat(curW.history || [])
                   })
                 });
@@ -3759,7 +3791,13 @@
 
         setWalletAmountInput('');
         setWalletDescInput('');
-        notify('ثبت شد.');
+        notify(
+          isAdd
+            ? 'اعتبار دستی با موفقیت اضافه شد.'
+            : isReward
+            ? 'مبلغ با موفقیت از پاداش کسر شد.'
+            : 'مبلغ با موفقیت از اعتبار دستی کسر شد.'
+        );
       }
 
       function handleDeleteWalletHistoryItem(studentId, historyItemId) {
@@ -7207,8 +7245,9 @@
                           }}
                           className="w-full px-3 py-2 rounded-xl bg-white border border-gray-300 text-xs font-bold"
                         >
-                          <option value="add_manual">افزودن اعتبار (+)</option>
-                          <option value="deduct_manual">کسر اعتبار (-)</option>
+                          <option value="add_manual">افزودن اعتبار دستی (+)</option>
+                          <option value="deduct_reward">کسر از پاداش (-)</option>
+                          <option value="deduct_manual">کسر از اعتبار دستی (-)</option>
                         </select>
                       </div>
                       <div>
