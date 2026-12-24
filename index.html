@@ -572,6 +572,8 @@
 
       giftRequests: [],
 
+      randomQuestionLogs: [],
+
       students: []
     };
 
@@ -621,6 +623,7 @@
         selectedFinanceMonth: resolvedFinanceMonth,
         giftStarThreshold: Math.max(1, Number(parsed.giftStarThreshold) || 10),
         giftRequests: Array.isArray(parsed.giftRequests) ? parsed.giftRequests : [],
+        randomQuestionLogs: Array.isArray(parsed.randomQuestionLogs) ? parsed.randomQuestionLogs : [],
         paymentInfo: Object.assign({}, base.paymentInfo, parsed.paymentInfo || {}),
         paymentClaims: Array.isArray(parsed.paymentClaims) ? parsed.paymentClaims : [],
         quranResource: Object.assign({}, base.quranResource, parsed.quranResource || {}),
@@ -819,6 +822,7 @@
       const [groupNoAbsenceOnly, setGroupNoAbsenceOnly] = useState(true);
       const [thresholdInput, setThresholdInput] = useState(String(state.giftStarThreshold || 10));
       const [randomPickedStudent, setRandomPickedStudent] = useState(null);
+      const [randomQuestionNote, setRandomQuestionNote] = useState('');
 
       const [payAmountMap, setPayAmountMap] = useState({});
       const [payMethodMap, setPayMethodMap] = useState({});
@@ -1702,6 +1706,8 @@
                 activeFamilyStudentId: prev.activeFamilyStudentId || (merged.students[0] ? merged.students[0].id : ''),
                 familyLoginType: prev.familyLoginType,
                 activeTab: prev.activeTab,
+                selectedEduMonth: getCurrentJalaliMonthName(),
+                selectedFinanceMonth: getCurrentJalaliMonthName(),
                 sync: Object.assign({}, merged.sync, {
                   webAppUrl: cleanUrl,
                   lastSyncAt: stamp
@@ -1832,7 +1838,8 @@
       useEffect(function () {
         hasFetchedCloudRef.current = true;
         const initialUrl = (state.sync && state.sync.webAppUrl) || DEFAULT_GAS_WEBAPP_URL;
-        pullFromGoogleSheets(initialUrl, true, true);
+        setSyncStatus('syncing');
+        pullFromGoogleSheets(initialUrl, false, true);
       }, []);
 
       useEffect(
@@ -2846,6 +2853,41 @@
         const picked = pool[Math.floor(Math.random() * pool.length)];
         setRandomPickedStudent(picked);
         notify('قرآن‌آموز انتخاب‌شده: ' + picked.firstName + ' ' + picked.lastName);
+      }
+
+      function handleRecordRandomQuestion(student, resultType) {
+        if (!student) return;
+        const logItem = {
+          id: 'rq-' + Date.now(),
+          studentId: student.id,
+          studentName: student.firstName + ' ' + student.lastName,
+          classId: activeClass ? activeClass.id : student.classId,
+          className: activeClass ? activeClass.name : '',
+          result: resultType,
+          note: (randomQuestionNote || '').trim(),
+          dateTime: getNowPersianStamp(activeYear)
+        };
+        setState(function (prev) {
+          const nextStudents =
+            resultType === 'excellent'
+              ? prev.students.map(function (st) {
+                  if (st.id !== student.id) return st;
+                  return Object.assign({}, st, {
+                    classStars: (Number(st.classStars) || 0) + 1
+                  });
+                })
+              : prev.students;
+          return Object.assign({}, prev, {
+            students: nextStudents,
+            randomQuestionLogs: [logItem].concat(prev.randomQuestionLogs || []).slice(0, 100)
+          });
+        });
+        setRandomQuestionNote('');
+        notify(
+          resultType === 'excellent'
+            ? 'پرسش تصادفی (پاسخ عالی +۱ ستاره) برای ' + student.firstName + ' ' + student.lastName + ' ثبت شد.'
+            : 'پرسش تصادفی برای ' + student.firstName + ' ' + student.lastName + ' ثبت شد.'
+        );
       }
 
       function handleSaveGiftThreshold() {
@@ -3969,9 +4011,20 @@
                   <form onSubmit={handleFamilyPortalLogin} autoComplete="off" className="space-y-4">
                     <div className="space-y-3">
                       <div>
-                        <label className="block text-xs font-bold text-emerald-950 mb-1">
-                          انتخاب قرآن‌آموز
-                        </label>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="block text-xs font-bold text-emerald-950">
+                            انتخاب قرآن‌آموز ({formatNumber(state.students.length)} نفر از سرور)
+                          </label>
+                          <button
+                            type="button"
+                            onClick={function () {
+                              pullFromGoogleSheets((state.sync && state.sync.webAppUrl) || DEFAULT_GAS_WEBAPP_URL, false, true);
+                            }}
+                            className="text-[11px] font-bold text-emerald-800 hover:underline cursor-pointer"
+                          >
+                            {syncStatus === 'syncing' ? 'در حال دریافت...' : 'بروزرسانی از شیت'}
+                          </button>
+                        </div>
                         <select
                           value={familySelectedId}
                           onChange={function (e) {
@@ -5830,16 +5883,33 @@
                             (فرزند {randomPickedStudent.fatherName} | ستاره‌های فعلی: {formatNumber(getTotalStars(randomPickedStudent))})
                           </span>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                          <input
+                            type="text"
+                            value={randomQuestionNote}
+                            onChange={function (e) {
+                              setRandomQuestionNote(e.target.value);
+                            }}
+                            placeholder="یادداشت پرسش (اختیاری)"
+                            className="px-2.5 py-1.5 rounded-xl bg-white border border-gold-300 text-xs flex-1 sm:w-44"
+                          />
                           <button
                             type="button"
                             onClick={function () {
-                              handleChangeStarCount(randomPickedStudent.id, 'class', 1);
-                              notify('۱ ستاره کلاسی به ' + randomPickedStudent.firstName + ' ' + randomPickedStudent.lastName + ' اضافه شد.');
+                              handleRecordRandomQuestion(randomPickedStudent, 'excellent');
                             }}
                             className="px-3 py-1.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold cursor-pointer"
                           >
-                            +۱ ستاره کلاسی
+                            ثبت پرسش (+۱ ستاره)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={function () {
+                              handleRecordRandomQuestion(randomPickedStudent, 'recorded');
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-extrabold cursor-pointer"
+                          >
+                            ثبت پرسش
                           </button>
                           <button
                             type="button"
@@ -6669,11 +6739,19 @@
                                       {formatMoney(row ? row.paidAmount : 0)}
                                     </div>
                                     {row && row.paidAmount > 0 && (
-                                      <div className="text-[10px] text-gray-600 space-y-0.5 mt-0.5">
-                                        <div>نقد/کارت: {formatMoney(row.cashPaid)}</div>
-                                        {row.walletRewardApplied > 0 && <div>پاداش: {formatMoney(row.walletRewardApplied)}</div>}
-                                        {row.walletOverpayApplied > 0 && <div>مازاد: {formatMoney(row.walletOverpayApplied)}</div>}
-                                        {row.walletManualApplied > 0 && <div>دستی: {formatMoney(row.walletManualApplied)}</div>}
+                                      <div className="text-[10px] text-gray-700 space-y-0.5 mt-1 bg-cream-50 p-1.5 rounded-lg border border-cream-200">
+                                        <div className="font-bold text-emerald-900">نقد/کارت: {formatMoney(row.cashPaid)}</div>
+                                        <div className="font-bold text-blue-900">
+                                          پرداخت از اعتبار: {formatMoney(row.walletApplied)}
+                                        </div>
+                                        {row.walletRewardApplied > 0 && <div>• پاداش: {formatMoney(row.walletRewardApplied)}</div>}
+                                        {row.walletOverpayApplied > 0 && <div>• اضافه پرداخت: {formatMoney(row.walletOverpayApplied)}</div>}
+                                        {row.walletManualApplied > 0 && <div>• اعتبار دستی: {formatMoney(row.walletManualApplied)}</div>}
+                                        {row.walletApplied > 0 &&
+                                          (row.walletRewardApplied || 0) +
+                                            (row.walletOverpayApplied || 0) +
+                                            (row.walletManualApplied || 0) ===
+                                            0 && <div>• اعتبار کیف پول (ثبت‌شده)</div>}
                                       </div>
                                     )}
                                     {row && row.paidAmount > 0 && (
