@@ -194,6 +194,14 @@
       }
     }
 
+    function getCurrentJalaliMonthName() {
+      try {
+        const m = new Intl.DateTimeFormat('fa-IR-u-ca-persian', { month: 'long' }).format(new Date());
+        if (MONTHS.indexOf(m) >= 0) return m;
+      } catch (e) {}
+      return 'دی';
+    }
+
     function getNextRewardMonth(selectedMonth) {
       const idx = MONTHS.indexOf(selectedMonth);
       if (idx >= 0 && idx < MONTHS.length - 1) {
@@ -527,9 +535,9 @@
       selectedClassId: '',
       classSubTab: 'attendance',
       academicYear: '۱۴۰۵',
-      selectedEduMonth: 'آذر',
+      selectedEduMonth: getCurrentJalaliMonthName(),
       giftStarThreshold: 10,
-      selectedFinanceMonth: 'آذر',
+      selectedFinanceMonth: getCurrentJalaliMonthName(),
       financeSubTab: 'tuition',
       walletFilterStudentId: 'all',
 
@@ -576,6 +584,7 @@
       const rawNormalizedStudents = parsed.students.map(function (st) {
         const curWallet = st.wallet || {};
         return Object.assign({}, st, {
+          giftHistory: Array.isArray(st.giftHistory) ? st.giftHistory : [],
           wallet: {
             rewardNextMonth: Math.max(0, Number(curWallet.rewardNextMonth) || 0),
             rewardTargetMonth: curWallet.rewardTargetMonth || 'دی',
@@ -593,15 +602,16 @@
           ? String(parsed.academicYear)
           : base.academicYear;
 
+      const currentJalaliMonth = getCurrentJalaliMonthName();
       const resolvedEduMonth =
         parsed.selectedEduMonth && MONTHS.indexOf(parsed.selectedEduMonth) >= 0
           ? parsed.selectedEduMonth
-          : base.selectedEduMonth;
+          : currentJalaliMonth;
 
       const resolvedFinanceMonth =
         parsed.selectedFinanceMonth && MONTHS.indexOf(parsed.selectedFinanceMonth) >= 0
           ? parsed.selectedFinanceMonth
-          : base.selectedFinanceMonth;
+          : currentJalaliMonth;
 
       return Object.assign({}, base, parsed, {
         isLoggedIn: false,
@@ -625,13 +635,7 @@
     }
 
     function loadInitialState() {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return JSON.parse(JSON.stringify(INITIAL_STATE));
-        return normalizeLoadedState(JSON.parse(raw));
-      } catch (err) {
-        return JSON.parse(JSON.stringify(INITIAL_STATE));
-      }
+      return JSON.parse(JSON.stringify(INITIAL_STATE));
     }
 
     function performFullReset() {
@@ -814,6 +818,7 @@
       const [groupRewardAmount, setGroupRewardAmount] = useState('50000');
       const [groupNoAbsenceOnly, setGroupNoAbsenceOnly] = useState(true);
       const [thresholdInput, setThresholdInput] = useState(String(state.giftStarThreshold || 10));
+      const [randomPickedStudent, setRandomPickedStudent] = useState(null);
 
       const [payAmountMap, setPayAmountMap] = useState({});
       const [payMethodMap, setPayMethodMap] = useState({});
@@ -1827,21 +1832,12 @@
       useEffect(function () {
         hasFetchedCloudRef.current = true;
         const initialUrl = (state.sync && state.sync.webAppUrl) || DEFAULT_GAS_WEBAPP_URL;
-        if (hasPendingChangesRef.current) {
-          pushToGoogleSheets(state, initialUrl, true, false);
-        } else {
-          pullFromGoogleSheets(initialUrl, true, false);
-        }
+        pullFromGoogleSheets(initialUrl, true, true);
       }, []);
 
       useEffect(
         function () {
-          try {
-            const safeToSave = Object.assign({}, state, { isLoggedIn: false });
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(safeToSave));
-          } catch (err) {
-            console.warn('خطا در ذخیره اطلاعات محلی:', err);
-          }
+          // ذخیره‌سازی فقط روی Google Sheets انجام می‌شود (بدون کش localStorage)
 
           if (skipNextAutoPushRef.current) {
             skipNextAutoPushRef.current = false;
@@ -2025,11 +2021,14 @@
         setOpenInvoiceMonthKey('');
         setFamilyBulkPayAmount('');
         setFamilyBulkPayNote('');
+        const curMonth = getCurrentJalaliMonthName();
         setState(function (prev) {
           return Object.assign({}, prev, {
             isLoggedIn: true,
             activePortalMode: 'family',
-            activeFamilyStudentId: targetStudent.id
+            activeFamilyStudentId: targetStudent.id,
+            selectedEduMonth: curMonth,
+            selectedFinanceMonth: curMonth
           });
         });
         notify('به پرتال خانواده خوش آمدید.');
@@ -2328,7 +2327,27 @@
             })
           });
         });
-        notify('درخواست هدیه تایید شد.');
+        const syncUrl = (state.sync && state.sync.webAppUrl) || DEFAULT_GAS_WEBAPP_URL;
+        const processedAtNow = getNowPersianStamp(activeYear);
+        const updatedForSync = Object.assign({}, state, {
+          students: state.students.map(function (st) {
+            if (!Array.isArray(st.giftHistory) || st.giftHistory.length === 0) return st;
+            return Object.assign({}, st, {
+              giftHistory: st.giftHistory.map(function (gh) {
+                if (gh.id !== reqId) return gh;
+                return Object.assign({}, gh, { status: 'approved', processedAt: processedAtNow });
+              })
+            });
+          }),
+          giftRequests: (state.giftRequests || []).map(function (r) {
+            if (r.id !== reqId) return r;
+            return Object.assign({}, r, { status: 'approved', processedAt: processedAtNow });
+          })
+        });
+        window.setTimeout(function () {
+          pushToGoogleSheets(updatedForSync, syncUrl, true, true);
+        }, 150);
+        notify('درخواست هدیه تایید و در شیت ثبت شد.');
       }
 
       function handleDeleteGiftRequest(reqId) {
@@ -2812,6 +2831,21 @@
           });
         });
         notify('پیامک حذف شد.');
+      }
+
+      function handlePickRandomStudent() {
+        const pool = groupNoAbsenceOnly
+          ? activeClassStudents.filter(function (st) {
+              return !hasAnyAbsence(st, activeClass);
+            })
+          : activeClassStudents;
+        if (!pool || pool.length === 0) {
+          notify('قرآن‌آموزی برای پرسش تصادفی یافت نشد.', 'error');
+          return;
+        }
+        const picked = pool[Math.floor(Math.random() * pool.length)];
+        setRandomPickedStudent(picked);
+        notify('قرآن‌آموز انتخاب‌شده: ' + picked.firstName + ' ' + picked.lastName);
       }
 
       function handleSaveGiftThreshold() {
@@ -5778,8 +5812,54 @@
                         >
                           ستاره‌ها و پاداش
                         </button>
+                        <button
+                          type="button"
+                          onClick={handlePickRandomStudent}
+                          className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer"
+                        >
+                          🎲 پرسش تصادفی
+                        </button>
                       </div>
                     </div>
+
+                    {randomPickedStudent && (
+                      <div className="bg-amber-50 border-2 border-gold-400 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+                        <div className="text-xs sm:text-sm font-black text-emerald-950">
+                          🎲 نوبت پرسش: <span className="text-emerald-800">{randomPickedStudent.firstName} {randomPickedStudent.lastName}</span>
+                          <span className="text-[11px] font-bold text-gray-600 mr-2">
+                            (فرزند {randomPickedStudent.fatherName} | ستاره‌های فعلی: {formatNumber(getTotalStars(randomPickedStudent))})
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={function () {
+                              handleChangeStarCount(randomPickedStudent.id, 'class', 1);
+                              notify('۱ ستاره کلاسی به ' + randomPickedStudent.firstName + ' ' + randomPickedStudent.lastName + ' اضافه شد.');
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold cursor-pointer"
+                          >
+                            +۱ ستاره کلاسی
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handlePickRandomStudent}
+                            className="px-3 py-1.5 rounded-xl bg-gold-600 hover:bg-gold-700 text-white text-xs font-extrabold cursor-pointer"
+                          >
+                            انتخاب مجدد
+                          </button>
+                          <button
+                            type="button"
+                            onClick={function () {
+                              setRandomPickedStudent(null);
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl bg-gray-200 hover:bg-gray-300 text-xs font-bold cursor-pointer"
+                          >
+                            بستن
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                     <div className="bg-emerald-50/70 p-3.5 rounded-2xl border border-emerald-200 flex flex-wrap items-end gap-3">
                       <div className="flex-1 min-w-[220px]">
