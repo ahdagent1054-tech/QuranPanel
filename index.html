@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
   <meta charset="UTF-8" />
@@ -1926,6 +1926,15 @@
             resultJson = await res.json();
           } catch (parseErr) {
             throw new Error('پاسخ نامعتبر از Google Apps Script');
+          }
+
+          if (resultJson && resultJson.blockedEmptyOverwrite) {
+            queuedPushRef.current = null;
+            isPushingRef.current = false;
+            setSyncStatus('offline');
+            notify('از خالی شدن شیت جلوگیری شد؛ در حال دریافت آخرین نسخه از شیت...', 'error');
+            await pullFromGoogleSheets(cleanUrl, silent, true);
+            return;
           }
 
           if (resultJson && resultJson.conflict && resultJson.state) {
